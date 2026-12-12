@@ -35,7 +35,9 @@ final class LayoutAnalyzer
 
     public function __construct(private readonly ConvertOptions $options)
     {
-        $this->preserveLineBreaks = (bool) ($options->extra['preserve_line_breaks'] ?? true);
+        // Docling emits one line per paragraph in markdown, so default off.
+        // Set extra['preserve_line_breaks'] = true to keep every visual line.
+        $this->preserveLineBreaks = (bool) ($options->extra['preserve_line_breaks'] ?? false);
     }
 
     /**

@@ -494,22 +494,22 @@ check(count($toc[0]['grid'] ?? []) === 8, 'layout: toc keeps one row per entry')
 
 // PDF has no newline characters: visual lines must be reconstructed as \n
 // inside a paragraph, without introducing blank lines.
-$visual = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
+$visual = (new LayoutAnalyzer(ConvertOptions::make()->withExtra(['preserve_line_breaks' => true])))->analyze([
     new Line('first visual line', 50, 20, 400, 12, 10),
     new Line('second visual line', 50, 38, 400, 12, 10),
 ], 612.0);
 check(
     str_contains($visual[0]['text'] ?? '', "first visual line  \nsecond visual line"),
-    'layout: visual lines preserved as hard breaks'
+    'layout: optional hard breaks per visual line'
 );
 
-$flat = (new LayoutAnalyzer(ConvertOptions::make()->withExtra(['preserve_line_breaks' => false])))->analyze([
+$flat = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
     new Line('first visual line', 50, 20, 400, 12, 10),
     new Line('second visual line', 50, 38, 400, 12, 10),
 ], 612.0);
 check(
     str_contains($flat[0]['text'] ?? '', 'first visual line second visual line'),
-    'layout: preserve_line_breaks can be disabled'
+    'layout: default matches docling (one line per paragraph)'
 );
 
 $parenthesis = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
