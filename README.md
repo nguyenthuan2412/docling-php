@@ -269,34 +269,9 @@ URL inputs must be `http(s)` and resolve to a public address; redirects are foll
 - **Picture classification, formulas, code enrichment** — ML only, via docling-serve.
 - **Audio and legacy `.doc`** need `whisper.cpp` / `antiword`.
 
-## Testing & CI
+## Contributing
 
-```bash
-php tests/smoke.php                                     # 9 formats, self-generated fixtures, offline
-php tests/features.php                                  # exports, chunking, provenance, edge cases, 266 checks
-php tests/all_formats.php                               # every format + structural parity vs python docling (needs .venv)
-php tests/gen_complex.php && php tests/bench_complex.php # hard fixtures + quality assertions
-php tests/compare.php                                    # head-to-head vs python docling
-docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm docling-php-cleanroom
-```
-
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on Linux:
-
-| Job | What it proves |
-|---|---|
-| `composer require (no system tools)` | asserts the runner has **no** `pdftohtml`/`pdftotext`/`tesseract`/`antiword`; installs into an empty project and converts 12 fixtures (0 failures); also asserts composer **refuses** to install without `ext-zip` |
-| `PHP 8.2 / 8.3 / 8.4` | `composer validate --strict`, 9-format smoke, hard fixtures, pure-PHP PDF backend, `doctor` |
-| `docker clean room (php:8.3-cli)` | builds the clean-room image and converts 25 fixtures with no poppler/tesseract: 19 ok, 3 skipped (OCR), 0 failures |
-
-## Development
-
-```bash
-composer install
-php tests/smoke.php
-php bin/docling doctor
-```
-
-Structure: [`src/Reader`](src/Reader) format readers · [`src/Layout`](src/Layout) geometric layout · [`src/Driver`](src/Driver) native + docling-serve · [`src/Support`](src/Support) process/parallel/zip/env helpers · [`src/DoclingDocument.php`](src/DoclingDocument.php) data model.
+Development setup, the test suite and CI details live in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Pre-release builds
 

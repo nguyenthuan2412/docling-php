@@ -269,34 +269,9 @@ URL phải là `http(s)` và phân giải ra địa chỉ công khai; redirect �
 - **Picture classification, formula, code enrichment** — chỉ có qua docling-serve.
 - **Audio và `.doc` đời cũ** cần `whisper.cpp` / `antiword`.
 
-## Kiểm thử & CI
+## Đóng góp
 
-```bash
-php tests/smoke.php                                     # 9 định dạng, tự sinh fixture, không cần mạng
-php tests/features.php                                  # export, chunking, provenance, edge case (266 check)
-php tests/all_formats.php                               # mọi định dạng + parity cấu trúc với python docling (cần .venv)
-php tests/gen_complex.php && php tests/bench_complex.php # fixture khó + assertion chất lượng
-php tests/compare.php                                    # so sánh trực tiếp với python docling
-docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm docling-php-cleanroom
-```
-
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) chạy trên Linux:
-
-| Job | Chứng minh điều gì |
-|---|---|
-| `composer require (no system tools)` | runner **không có** `pdftohtml`/`pdftotext`/`tesseract`/`antiword`; cài vào project rỗng rồi convert 12 fixture (0 lỗi); composer **từ chối** cài khi thiếu `ext-zip` |
-| `PHP 8.2 / 8.3 / 8.4` | `composer validate --strict`, smoke 9 định dạng, fixture khó, backend PDF thuần PHP, `doctor` |
-| `docker clean room (php:8.3-cli)` | build image sạch và convert 25 fixture không có poppler/tesseract: 19 ok, 3 skip (OCR), 0 lỗi |
-
-## Phát triển
-
-```bash
-composer install
-php tests/smoke.php
-php bin/docling doctor
-```
-
-Cấu trúc: [`src/Reader`](src/Reader) reader theo định dạng · [`src/Layout`](src/Layout) phân tích layout hình học · [`src/Driver`](src/Driver) native + docling-serve · [`src/Support`](src/Support) process/parallel/zip/env · [`src/DoclingDocument.php`](src/DoclingDocument.php) data model.
+Hướng dẫn cài đặt dev, bộ test và CI nằm trong [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Cài từ pre-release
 
