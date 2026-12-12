@@ -457,6 +457,22 @@ check($allHaveBbox, 'layout: every block has bbox');
 check($ordered, 'layout: bbox ordered + TOPLEFT');
 check($headingBbox !== null && (float) $headingBbox['t'] === 20.0, 'layout: heading bbox top = 20');
 
+// Font changes inside a word must not introduce a space; real spaces stored
+// on the run must be preserved (validated on a 186-page contract PDF).
+$joined = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
+    new Line('M', 50, 20, 10, 12, 10, 'A', false, false),
+    new Line('ẫu', 60, 20, 20, 12, 10, 'B', false, false),
+], 612.0);
+$joinedText = $joined[0]['text'] ?? '';
+check(str_contains($joinedText, 'Mẫu'), 'layout: font-split word joined');
+check(!str_contains($joinedText, 'M ẫu'), 'layout: no space inside word');
+
+$spaced = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
+    new Line('sự', 50, 20, 10, 12, 10, 'A', false, true),
+    new Line('kiện', 60, 20, 20, 12, 10, 'B', false, false),
+], 612.0);
+check(str_contains($spaced[0]['text'] ?? '', 'sự kiện'), 'layout: real space preserved');
+
 // ---------------------------------------------------------------------------
 section('Language detection: scripts');
 
