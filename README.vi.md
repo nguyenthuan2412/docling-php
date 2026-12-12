@@ -18,7 +18,7 @@ Thư viện chuyển đổi tài liệu cho PHP, tương thích [Docling](https:
 composer require nguyenthuan2412/docling-php && php vendor/bin/docling setup --yes
 ```
 
-Lệnh đầu cài thư viện — riêng nó đã đủ cho **PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS và Docling JSON** (composer tự cài `smalot/pdfparser`, không cần poppler). Lệnh sau cài các công cụ tuỳ chọn còn thiếu cho OS của bạn (poppler, tesseract, antiword), cần khi bạn muốn **OCR ảnh, PDF scan, `.doc` đời cũ, hoặc layout PDF chính xác nhất**.
+Lệnh đầu cài thư viện — riêng nó đã đủ cho **PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS và Docling JSON**. Lệnh sau cài các công cụ tuỳ chọn còn thiếu cho OS của bạn (poppler, tesseract, antiword), cần khi bạn muốn **OCR ảnh, PDF scan, `.doc` đời cũ, hoặc layout PDF chính xác nhất**.
 
 ```bash
 php vendor/bin/docling setup            # chạy thử: thiếu gì + lệnh cài chính xác cho OS
@@ -36,8 +36,6 @@ php vendor/bin/docling doctor           # kiểm tra lại
 | Arch | `pacman -S --noconfirm poppler tesseract antiword` |
 | Alpine | `apk add --no-cache poppler-utils tesseract-ocr antiword` |
 | openSUSE | `zypper install -y poppler-tools tesseract-ocr antiword` |
-
-> **Sao không gộp thành đúng một lệnh?** Composer chỉ chạy `scripts` khai báo ở project gốc — script trong package dependency bị bỏ qua (cố ý, vì bảo mật). Gộp vào `composer require` bắt buộc phải là **composer-plugin**, mà Composer 2 chỉ nạp khi project bật `allow-plugins`. Hai lệnh nối tiếp là phiên bản trung thực của "một lệnh".
 
 ## Bắt đầu nhanh
 
@@ -75,7 +73,7 @@ $document = Converter::make($options)->convert('tai-lieu.pdf');
 | `ext-xmlreader` | DOCX / PPTX / XLSX / XML / JATS |
 | `ext-zip` | container DOCX / PPTX / XLSX |
 | `ext-dom` | HTML |
-| `smalot/pdfparser` | PDF (composer tự cài) |
+| `smalot/pdfparser` | PDF |
 
 **Tuỳ chọn** — cài bằng `docling setup`, chỉ cho các định dạng cần công cụ native:
 

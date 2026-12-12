@@ -37,8 +37,6 @@ php vendor/bin/docling doctor           # verify
 | Alpine | `apk add --no-cache poppler-utils tesseract-ocr antiword` |
 | openSUSE | `zypper install -y poppler-tools tesseract-ocr antiword` |
 
-> **Why isn't it one single command?** Composer only executes `scripts` declared by the *root* project — scripts inside a dependency are ignored on purpose. Wiring it into `composer require` requires a composer-plugin, which Composer 2 only loads after the project opts in with `allow-plugins`. Two chained commands is the honest version of "one command".
-
 ## Quick start
 
 ```php
@@ -75,7 +73,7 @@ $document = Converter::make($options)->convert('document.pdf');
 | `ext-xmlreader` | DOCX / PPTX / XLSX / XML / JATS |
 | `ext-zip` | DOCX / PPTX / XLSX containers |
 | `ext-dom` | HTML |
-| `smalot/pdfparser` | PDF (installed by composer) |
+| `smalot/pdfparser` | PDF |
 
 **Optional** — installed by `docling setup`, only for formats that need native tools:
 
