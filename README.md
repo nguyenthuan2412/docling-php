@@ -190,6 +190,8 @@ Force the composer-only PDF backend: `DOCLING_PDF_BACKEND=pure`.
 php vendor/bin/docling doctor                 # environment report
 php vendor/bin/docling convert a.pdf          # -> a.md
 php vendor/bin/docling convert a.docx --to=json
+php vendor/bin/docling convert a.pdf --to=html
+php vendor/bin/docling convert a.pdf --to=doctags
 php vendor/bin/docling convert scan.pdf --layout=ml --serve=http://gpu-box:5001
 php vendor/bin/docling bench big.pdf -n 5
 php vendor/bin/docling setup --yes
@@ -212,7 +214,25 @@ php vendor/bin/docling setup --yes
 }
 ```
 
-Helpers: `markdown()`, `plainText()`, `pageCount()`, `tables()[n]->toRecords()`, `saveJson()` (streaming), `saveMarkdown()`, `DoclingDocument::fromArray()`.
+Helpers: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `pageCount()`, `tables()[n]->toRecords()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `chunks()`, `DoclingDocument::fromArray()`.
+
+Each text item may carry `prov` (`page_no`, `bbox` `{l,t,r,b,coord_origin}`, `charspan`) and an optional `confidence` (OCR mean). Items produced by the poppler PDF path get a real bounding box; other readers emit page numbers only.
+
+## Chunking (RAG)
+
+`DoclingDocument::chunks(int $maxChars = 2000, int $overlap = 0)` splits along titles/sections and a character budget, ready to embed:
+
+```php
+foreach ($document->chunks(1500, 150) as $chunk) {
+    // $chunk['text']     heading path + body
+    // $chunk['headings'] ['1. Intro', '1.2 Method']
+    // $chunk['page']     first page, $chunk['pages'] all pages
+    // $chunk['refs']     self_refs the chunk came from
+    store($chunk['text'], $chunk['page']);
+}
+```
+
+Pure PHP, no tokeniser: `maxChars` is a character budget (~4 chars/token for English) and oversized blocks split on word boundaries.
 
 ## Limitations
 
@@ -226,6 +246,7 @@ Helpers: `markdown()`, `plainText()`, `pageCount()`, `tables()[n]->toRecords()`,
 
 ```bash
 php tests/smoke.php                                     # 9 formats, self-generated fixtures, offline
+php tests/features.php                                  # exports, chunking, provenance, languages, 142 checks
 php tests/gen_complex.php && php tests/bench_complex.php # hard fixtures + quality assertions
 php tests/compare.php                                    # head-to-head vs python docling
 docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm docling-php-cleanroom

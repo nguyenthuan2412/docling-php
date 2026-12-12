@@ -46,17 +46,26 @@ final class ImageReader implements ReaderInterface
             throw new ConversionException(sprintf('File not found: %s', $path));
         }
 
-        // Language is detected from the page itself (OSD script -> candidate
-        // languages -> probe -> diacritic/stopword scoring), so Vietnamese,
+        // Language is detected from the page itself (script candidates ->
+        // one combined pass -> diacritic/stopword scoring), so Vietnamese,
         // Cyrillic, Arabic, CJK … are not silently OCR-ed as English.
-        $text = Ocr::read($real, $options->extra, $options->timeout);
+        $confidence = null;
+
+        if (($options->extra['ocr_confidence'] ?? false)) {
+            $result = Ocr::readWithConfidence($real, $options->extra, $options->timeout);
+            $text = $result['text'];
+            $confidence = $result['confidence'];
+        } else {
+            $text = Ocr::read($real, $options->extra, $options->timeout);
+        }
+
         $paragraphs = preg_split('/\n\s*\n/u', trim($text)) ?: [];
 
         foreach ($paragraphs as $paragraph) {
             $paragraph = trim((string) preg_replace('/[ \t]+/u', ' ', $paragraph));
 
             if ($paragraph !== '') {
-                $doc->addText($paragraph, TextItem::LABEL_PARAGRAPH, 0, 1);
+                $doc->addText($paragraph, TextItem::LABEL_PARAGRAPH, 0, 1, [], $confidence);
             }
         }
 

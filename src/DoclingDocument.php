@@ -87,10 +87,11 @@ final class DoclingDocument
         string $label = TextItem::LABEL_PARAGRAPH,
         int $level = 0,
         ?int $page = null,
-        array $prov = []
+        array $prov = [],
+        ?float $confidence = null
     ): TextItem {
         $index = count($this->texts);
-        $item = new TextItem('#/texts/' . $index, $text, $label, $level, $page, $prov);
+        $item = new TextItem('#/texts/' . $index, $text, $label, $level, $page, $prov, $confidence);
 
         $this->texts[] = $item;
         $this->body[] = ['texts', $index];
@@ -101,11 +102,12 @@ final class DoclingDocument
     /**
      * @param list<list<array{t:string,rs?:int,cs?:int}>> $grid
      * @param list<string>                                $captions
+     * @param array<string,mixed>                         $prov
      */
-    public function addTable(array $grid, array $captions = [], ?int $page = null): TableItem
+    public function addTable(array $grid, array $captions = [], ?int $page = null, array $prov = []): TableItem
     {
         $index = count($this->tables);
-        $item = new TableItem('#/tables/' . $index, $grid, $captions, $page);
+        $item = new TableItem('#/tables/' . $index, $grid, $captions, $page, $prov);
 
         $this->tables[] = $item;
         $this->body[] = ['tables', $index];
@@ -324,6 +326,279 @@ final class DoclingDocument
     }
 
     /**
+     * Semantic HTML export (fragment-free, complete document).
+     */
+    public function toHtml(): string
+    {
+        $parts = [];
+        $list = [];
+
+        $flushList = function () use (&$list, &$parts): void {
+            if ($list === []) {
+                return;
+            }
+
+            $items = array_map(
+                static fn (string $text): string => '<li>' . self::escapeHtml($text) . '</li>',
+                $list
+            );
+            $parts[] = '<ul>' . implode('', $items) . '</ul>';
+            $list = [];
+        };
+
+        foreach ($this->body as [$collection, $index]) {
+            if ($collection === 'texts') {
+                $item = $this->texts[$index];
+
+                if ($item->label === TextItem::LABEL_LIST) {
+                    $list[] = trim($item->text);
+                    continue;
+                }
+
+                $flushList();
+                $parts[] = $this->renderTextHtml($item);
+            } elseif ($collection === 'tables') {
+                $flushList();
+                $parts[] = $this->renderTableHtml($this->tables[$index]);
+            } else {
+                $flushList();
+                $parts[] = $this->renderPictureHtml($this->pictures[$index]);
+            }
+        }
+
+        $flushList();
+
+        $body = implode("\n", array_filter($parts, static fn (string $part): bool => $part !== ''));
+
+        return "<!DOCTYPE html>\n<html lang=\"und\">\n<head>\n<meta charset=\"utf-8\">\n"
+            . '<title>' . self::escapeHtml($this->name) . "</title>\n</head>\n<body>\n<main>\n"
+            . $body . "\n</main>\n</body>\n</html>\n";
+    }
+
+    public function saveHtml(string $path): void
+    {
+        if (file_put_contents($path, $this->toHtml()) === false) {
+            throw new Exception\ConversionException(sprintf('Cannot write "%s".', $path));
+        }
+    }
+
+    private function renderTextHtml(TextItem $item): string
+    {
+        $text = trim($item->text);
+
+        if ($text === '') {
+            return '';
+        }
+
+        $safe = self::escapeHtml($text);
+
+        switch ($item->label) {
+            case TextItem::LABEL_TITLE:
+            case TextItem::LABEL_SECTION:
+                $level = min(6, max(1, ($item->level > 0 ? $item->level : 1) + ($item->label === TextItem::LABEL_SECTION ? 1 : 0)));
+
+                return "<h{$level}>{$safe}</h{$level}>";
+
+            case TextItem::LABEL_CODE:
+                return '<pre><code>' . self::escapeHtml($item->text) . '</code></pre>';
+
+            case TextItem::LABEL_FORMULA:
+                return '<div class="formula">' . $safe . '</div>';
+
+            case TextItem::LABEL_CAPTION:
+                return '<p class="caption">' . $safe . '</p>';
+
+            case TextItem::LABEL_FOOTNOTE:
+                return '<p class="footnote">' . $safe . '</p>';
+
+            case TextItem::LABEL_REFERENCE:
+                return '<p class="reference">' . $safe . '</p>';
+
+            default:
+                return '<p>' . $safe . '</p>';
+        }
+    }
+
+    private function renderTableHtml(TableItem $item): string
+    {
+        if ($item->isEmpty()) {
+            return '';
+        }
+
+        $rows = $item->grid;
+        $html = ['<table>'];
+
+        $header = array_shift($rows);
+
+        if ($header !== null) {
+            $html[] = '<thead><tr>';
+
+            foreach ($header as $cell) {
+                $html[] = '<th>' . self::escapeHtml(trim($cell['t'] ?? '')) . '</th>';
+            }
+
+            $html[] = '</tr></thead>';
+        }
+
+        $html[] = '<tbody>';
+
+        foreach ($rows as $row) {
+            $html[] = '<tr>';
+
+            foreach ($row as $cell) {
+                $attributes = '';
+                $rowspan = (int) ($cell['rs'] ?? 1);
+                $colspan = (int) ($cell['cs'] ?? 1);
+
+                if ($rowspan > 1) {
+                    $attributes .= ' rowspan="' . $rowspan . '"';
+                }
+
+                if ($colspan > 1) {
+                    $attributes .= ' colspan="' . $colspan . '"';
+                }
+
+                $html[] = '<td' . $attributes . '>' . self::escapeHtml(trim($cell['t'] ?? '')) . '</td>';
+            }
+
+            $html[] = '</tr>';
+        }
+
+        $html[] = '</tbody></table>';
+        $table = implode('', $html);
+
+        if ($item->captions !== []) {
+            return '<figure>' . $table . '<figcaption>'
+                . self::escapeHtml(implode(' ', $item->captions)) . '</figcaption></figure>';
+        }
+
+        return $table;
+    }
+
+    private function renderPictureHtml(PictureItem $item): string
+    {
+        if ($item->uri === '') {
+            return '';
+        }
+
+        $alt = self::escapeHtml(implode(' ', $item->captions));
+        $image = '<img src="' . self::escapeHtml($item->uri) . '" alt="' . $alt . '">';
+
+        if ($item->captions !== []) {
+            return '<figure>' . $image . '<figcaption>' . $alt . '</figcaption></figure>';
+        }
+
+        return $image;
+    }
+
+    /**
+     * DocTags export - docling's compact tag stream, with location tokens taken
+     * from provenance bounding boxes when present.
+     */
+    public function toDocTags(): string
+    {
+        $lines = [];
+
+        foreach ($this->body as [$collection, $index]) {
+            if ($collection === 'texts') {
+                $item = $this->texts[$index];
+                $text = trim($item->text);
+
+                if ($text === '') {
+                    continue;
+                }
+
+                $tag = match ($item->label) {
+                    TextItem::LABEL_TITLE => 'title',
+                    TextItem::LABEL_SECTION => 'section_header',
+                    TextItem::LABEL_LIST => 'list',
+                    TextItem::LABEL_CAPTION => 'caption',
+                    TextItem::LABEL_FOOTNOTE => 'footnote',
+                    TextItem::LABEL_CODE => 'code',
+                    TextItem::LABEL_FORMULA => 'formula',
+                    TextItem::LABEL_REFERENCE => 'reference',
+                    default => 'text',
+                };
+
+                $lines[] = self::docTagsLocation($item->prov)
+                    . '<' . $tag . '>' . self::escapeDocTags($text) . '</' . $tag . '>';
+            } elseif ($collection === 'tables') {
+                $item = $this->tables[$index];
+                $rows = [];
+
+                foreach ($item->grid as $row) {
+                    $cells = array_map(
+                        static fn (array $cell): string => '<cell>'
+                            . self::escapeDocTags(trim($cell['t'] ?? '')) . '</cell>',
+                        $row
+                    );
+                    $rows[] = '<row>' . implode('', $cells) . '</row>';
+                }
+
+                $lines[] = self::docTagsLocation($item->prov) . '<table>' . implode('', $rows) . '</table>';
+            } else {
+                $item = $this->pictures[$index];
+                $lines[] = '<picture><caption>'
+                    . self::escapeDocTags(trim(implode(' ', $item->captions)))
+                    . '</caption><uri>' . self::escapeDocTags($item->uri) . '</uri></picture>';
+            }
+        }
+
+        return $lines === [] ? '' : implode("\n", $lines) . "\n";
+    }
+
+    public function saveDocTags(string $path): void
+    {
+        if (file_put_contents($path, $this->toDocTags()) === false) {
+            throw new Exception\ConversionException(sprintf('Cannot write "%s".', $path));
+        }
+    }
+
+    /**
+     * RAG-ready chunks, delegated to Support\Chunker.
+     *
+     * @return list<array{text:string,page:?int,pages:list<int>,headings:list<string>,refs:list<string>}>
+     */
+    public function chunks(int $maxChars = 2000, int $overlap = 0): array
+    {
+        return (new \DoclingPhp\Support\Chunker($maxChars, $overlap))->chunk($this);
+    }
+
+    /**
+     * @param array<string,mixed> $prov
+     */
+    private static function docTagsLocation(array $prov): string
+    {
+        $bbox = $prov[0]['bbox'] ?? null;
+
+        if (!is_array($bbox)) {
+            return '';
+        }
+
+        return sprintf(
+            '<loc_%d><loc_%d><loc_%d><loc_%d>',
+            (int) round((float) ($bbox['l'] ?? 0)),
+            (int) round((float) ($bbox['t'] ?? 0)),
+            (int) round((float) ($bbox['r'] ?? 0)),
+            (int) round((float) ($bbox['b'] ?? 0))
+        );
+    }
+
+    private static function escapeDocTags(string $value): string
+    {
+        return str_replace(
+            ['&', '<', '>'],
+            ['&' . 'amp;', '&' . 'lt;', '&' . 'gt;'],
+            $value
+        );
+    }
+
+    private static function escapeHtml(string $value): string
+    {
+        return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    /**
      * @return array<string,mixed>
      */
     public function toArray(): array
@@ -471,7 +746,8 @@ final class DoclingDocument
                 (string) ($row['label'] ?? TextItem::LABEL_PARAGRAPH),
                 (int) ($row['level'] ?? 0),
                 isset($row['prov'][0]['page_no']) ? (int) $row['prov'][0]['page_no'] : null,
-                is_array($row['prov'] ?? null) ? $row['prov'] : []
+                is_array($row['prov'] ?? null) ? $row['prov'] : [],
+                isset($row['confidence']) && is_numeric($row['confidence']) ? (float) $row['confidence'] : null
             );
 
             $doc->texts[] = $item;
@@ -505,7 +781,8 @@ final class DoclingDocument
                 (string) ($row['self_ref'] ?? '#/tables/' . $index),
                 $grid,
                 $captions,
-                isset($row['prov'][0]['page_no']) ? (int) $row['prov'][0]['page_no'] : null
+                isset($row['prov'][0]['page_no']) ? (int) $row['prov'][0]['page_no'] : null,
+                is_array($row['prov'] ?? null) ? $row['prov'] : []
             );
 
             $doc->tables[] = $item;

@@ -190,6 +190,8 @@ ConvertOptions::make()
 php vendor/bin/docling doctor                 # báo cáo môi trường
 php vendor/bin/docling convert a.pdf          # -> a.md
 php vendor/bin/docling convert a.docx --to=json
+php vendor/bin/docling convert a.pdf --to=html
+php vendor/bin/docling convert a.pdf --to=doctags
 php vendor/bin/docling convert scan.pdf --layout=ml --serve=http://gpu-box:5001
 php vendor/bin/docling bench big.pdf -n 5
 php vendor/bin/docling setup --yes
@@ -212,7 +214,25 @@ php vendor/bin/docling setup --yes
 }
 ```
 
-Helper: `markdown()`, `plainText()`, `pageCount()`, `tables()[n]->toRecords()`, `saveJson()` (streaming), `saveMarkdown()`, `DoclingDocument::fromArray()`.
+Helper: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `pageCount()`, `tables()[n]->toRecords()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `chunks()`, `DoclingDocument::fromArray()`.
+
+Mỗi text item có thể mang `prov` (`page_no`, `bbox` `{l,t,r,b,coord_origin}`, `charspan`) và `confidence` (điểm OCR trung bình) tuỳ chọn. Item từ đường PDF poppler có bounding box thật; reader khác chỉ có số trang.
+
+## Chunk cho RAG
+
+`DoclingDocument::chunks(int $maxChars = 2000, int $overlap = 0)` tách theo title/section và ngân sách ký tự, sẵn sàng để embed:
+
+```php
+foreach ($document->chunks(1500, 150) as $chunk) {
+    // $chunk['text']     heading path + nội dung
+    // $chunk['headings'] ['1. Intro', '1.2 Method']
+    // $chunk['page']     trang đầu, $chunk['pages'] tất cả trang
+    // $chunk['refs']     self_ref nguồn
+    store($chunk['text'], $chunk['page']);
+}
+```
+
+Thuần PHP, không tokenizer: `maxChars` là ngân sách ký tự (~4 ký tự/token với tiếng Anh), block quá dài được cắt theo ranh giới từ.
 
 ## Giới hạn (nói thẳng)
 
@@ -226,6 +246,7 @@ Helper: `markdown()`, `plainText()`, `pageCount()`, `tables()[n]->toRecords()`, 
 
 ```bash
 php tests/smoke.php                                     # 9 định dạng, tự sinh fixture, không cần mạng
+php tests/features.php                                  # export, chunking, provenance, ngôn ngữ (142 check)
 php tests/gen_complex.php && php tests/bench_complex.php # fixture khó + assertion chất lượng
 php tests/compare.php                                    # so sánh trực tiếp với python docling
 docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm docling-php-cleanroom

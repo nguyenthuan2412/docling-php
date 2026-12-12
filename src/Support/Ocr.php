@@ -166,6 +166,83 @@ final class Ocr
     }
 
     /**
+     * OCR an image and return the text plus its mean word confidence.
+     *
+     * Opt-in only (heavier than read()): runs a TSV pass for the chosen
+     * language. Use when you need a quality signal per page/item.
+     *
+     * @return array{text:string,confidence:?float}
+     */
+    public static function readWithConfidence(string $image, array $extra = [], int $timeout = 120): array
+    {
+        $language = self::explicitLanguage($extra) ?? self::languageForImage($image, $extra, $timeout);
+
+        $command = [
+            Process::which('tesseract'),
+            $image,
+            'stdout',
+            '-l',
+            $language,
+            '--psm',
+            (string) ($extra['ocr_psm'] ?? 3),
+            '-c',
+            'tessedit_create_tsv=1',
+        ];
+
+        $directory = self::tessdataDir($extra);
+
+        if ($directory !== null) {
+            $command[] = '--tessdata-dir';
+            $command[] = $directory;
+        }
+
+        return self::parseTsv(Process::run($command, null, $timeout));
+    }
+
+    /**
+     * @return array{text:string,confidence:?float}
+     */
+    private static function parseTsv(string $tsv): array
+    {
+        $lines = [];
+        $total = 0.0;
+        $words = 0;
+
+        foreach (explode("\n", $tsv) as $index => $row) {
+            if ($index === 0 || trim($row) === '') {
+                continue;
+            }
+
+            $cells = explode("\t", $row);
+
+            if (count($cells) < 12) {
+                continue;
+            }
+
+            $word = trim($cells[11]);
+            $confidence = (float) $cells[10];
+
+            if ($word === '' || $confidence < 0) {
+                continue;
+            }
+
+            $lines[$cells[2] . '.' . $cells[3] . '.' . $cells[4]][] = $word;
+            $total += $confidence;
+            $words++;
+        }
+
+        $text = implode("\n", array_map(
+            static fn (array $words): string => implode(' ', $words),
+            $lines
+        ));
+
+        return [
+            'text' => $text,
+            'confidence' => $words > 0 ? round($total / $words, 2) : null,
+        ];
+    }
+
+    /**
      * Which `-l` value wins for this image (cached per file signature).
      */
     public static function languageForImage(string $image, array $extra = [], int $timeout = 120): string

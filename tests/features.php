@@ -1,0 +1,533 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Extended feature + edge-case suite. Run with: php tests/features.php
+ *
+ * Zero-dependency: builds documents programmatically and generates its own
+ * fixtures, so it runs offline. Covers the pieces added on top of smoke.php:
+ *   - HTML / DocTags / Markdown / plain-text / JSON export
+ *   - provenance (bbox + charspan) and per-item confidence round-trip
+ *   - the RAG chunker (headings, size budget, overlap, unicode, tables, pictures)
+ *   - language detection across scripts and Latin languages
+ *   - layout bounding boxes
+ *   - format conversion (HTML, Markdown, CSV, DOCX)
+ */
+
+$vendorAutoload = dirname(__DIR__) . '/vendor/autoload.php';
+
+if (is_file($vendorAutoload)) {
+    require $vendorAutoload;
+}
+
+spl_autoload_register(static function (string $class): void {
+    $prefix = 'DoclingPhp\\';
+
+    if (!str_starts_with($class, $prefix)) {
+        return;
+    }
+
+    $file = dirname(__DIR__) . '/src/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+
+    if (is_file($file)) {
+        require $file;
+    }
+});
+
+use DoclingPhp\Converter;
+use DoclingPhp\ConvertOptions;
+use DoclingPhp\DoclingDocument;
+use DoclingPhp\Document\TextItem;
+use DoclingPhp\Layout\LayoutAnalyzer;
+use DoclingPhp\Layout\Line;
+use DoclingPhp\Support\Chunker;
+use DoclingPhp\Support\LanguageDetector;
+
+$tmp = __DIR__ . '/tmp/features';
+
+if (!is_dir($tmp)) {
+    mkdir($tmp, 0777, true);
+}
+
+$failures = 0;
+$checks = 0;
+
+function check(bool $condition, string $message): void
+{
+    global $failures, $checks;
+    $checks++;
+
+    if (!$condition) {
+        $failures++;
+        echo "  ✗ {$message}\n";
+    }
+}
+
+function section(string $title): void
+{
+    echo "\n### {$title}\n";
+}
+
+/**
+ * Expected HTML-escaped form, built at runtime so the source file never
+ * contains entity literals that a toolchain might normalise.
+ */
+function ent(string $value): string
+{
+    return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+/**
+ * DocTags escapes only & < > (no quotes).
+ */
+function entTags(string $value): string
+{
+    return str_replace(['&', '<', '>'], ['&' . 'amp;', '&' . 'lt;', '&' . 'gt;'], $value);
+}
+
+function buildDoc(): DoclingDocument
+{
+    $doc = new DoclingDocument('sample.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+
+    $doc->addText('The Title', TextItem::LABEL_TITLE, 1, 1, [[
+        'page_no' => 1,
+        'bbox' => ['l' => 10, 't' => 20, 'r' => 400, 'b' => 40, 'coord_origin' => 'TOPLEFT'],
+        'charspan' => [0, 9],
+    ]]);
+    $doc->addText('Intro', TextItem::LABEL_SECTION, 1, 1);
+    $doc->addText('First paragraph with <script>alert("x")</script> & symbols.', TextItem::LABEL_PARAGRAPH, 0, 1);
+    $doc->addText('item one', TextItem::LABEL_LIST, 0, 1);
+    $doc->addText('item two', TextItem::LABEL_LIST, 0, 1);
+    $doc->addText('function f() { return 1; }', TextItem::LABEL_CODE, 0, 2);
+    $doc->addText('E = mc^2', TextItem::LABEL_FORMULA, 0, 2);
+    $doc->addText('A caption', TextItem::LABEL_CAPTION, 0, 2);
+    $doc->addText('Footnote text', TextItem::LABEL_FOOTNOTE, 0, 2);
+    $doc->addText('Ref [1]', TextItem::LABEL_REFERENCE, 0, 2);
+    $doc->addText('confident text', TextItem::LABEL_PARAGRAPH, 0, 2, [], 88.5);
+    $doc->addTable(
+        [[['t' => 'a'], ['t' => 'b']], [['t' => '1'], ['t' => '2']]],
+        ['Cap'],
+        2,
+        [['page_no' => 2, 'bbox' => ['l' => 5, 't' => 5, 'r' => 50, 'b' => 50, 'coord_origin' => 'TOPLEFT']]]
+    );
+    $doc->addPicture('img.png', ['A cat'], 2);
+
+    return $doc;
+}
+
+function makeDocx(string $path): void
+{
+    if (!class_exists('ZipArchive')) {
+        return;
+    }
+
+    @unlink($path);
+    $zip = new ZipArchive();
+
+    if ($zip->open($path, ZipArchive::CREATE) !== true) {
+        return;
+    }
+
+    $document = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+        . '<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Docx Title</w:t></w:r></w:p>'
+        . '<w:p><w:r><w:t>Docx paragraph body.</w:t></w:r></w:p>'
+        . '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>H1</w:t></w:r></w:p></w:tc>'
+        . '<w:tc><w:p><w:r><w:t>H2</w:t></w:r></w:p></w:tc></w:tr>'
+        . '<w:tr><w:tc><w:p><w:r><w:t>v1</w:t></w:r></w:p></w:tc>'
+        . '<w:tc><w:p><w:r><w:t>v2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+        . '</w:body></w:document>';
+
+    $zip->addFromString('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+    $zip->addFromString('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+    $zip->addFromString('word/document.xml', $document);
+    $zip->close();
+}
+
+echo "docling-php feature & edge-case suite\n";
+echo str_repeat('-', 78) . "\n";
+
+$doc = buildDoc();
+
+// ---------------------------------------------------------------------------
+section('HTML export');
+
+$html = $doc->toHtml();
+
+check(str_starts_with($html, '<!DOCTYPE html>'), 'html: starts with doctype');
+check(str_contains($html, 'lang="und"'), 'html: has lang attribute');
+check(str_contains($html, '<title>sample.docx</title>'), 'html: document title');
+check(str_contains($html, '<h1>The Title</h1>'), 'html: title -> h1');
+check(str_contains($html, '<h2>Intro</h2>'), 'html: section -> h2');
+check(str_contains($html, '<ul><li>item one</li><li>item two</li></ul>'), 'html: consecutive lists grouped');
+check(str_contains($html, '<table>') && str_contains($html, '<th>a</th>'), 'html: table + thead');
+check(str_contains($html, '<td>1</td>'), 'html: table body cell');
+check(str_contains($html, '<figcaption>Cap</figcaption>'), 'html: table caption');
+check(str_contains($html, '<pre><code>'), 'html: code block');
+check(str_contains($html, '<div class="formula">'), 'html: formula');
+check(str_contains($html, '<p class="caption">A caption</p>'), 'html: caption');
+check(str_contains($html, '<p class="footnote">Footnote text</p>'), 'html: footnote');
+check(str_contains($html, '<p class="reference">Ref [1]</p>'), 'html: reference');
+check(str_contains($html, '<img src="img.png" alt="A cat">'), 'html: image');
+check(str_contains($html, ent('<script>')), 'html: escapes tags');
+check(!str_contains($html, '<script>alert'), 'html: no raw script tag');
+
+// ---------------------------------------------------------------------------
+section('Markdown / plain text');
+
+$md = $doc->markdown();
+
+check(str_contains($md, '# The Title'), 'md: title heading');
+check(str_contains($md, '## Intro'), 'md: section heading');
+check(str_contains($md, '- item one'), 'md: list item');
+check(str_contains($md, '```'), 'md: code fence');
+check(str_contains($md, '$$'), 'md: formula fence');
+check(str_contains($md, '| a | b |'), 'md: table header row');
+check(str_contains($md, '![A cat](img.png)'), 'md: image');
+
+$plain = $doc->plainText();
+check(str_contains($plain, 'The Title'), 'txt: contains title');
+check(str_contains($plain, 'a | b'), 'txt: flattened table');
+
+// ---------------------------------------------------------------------------
+section('DocTags export');
+
+$tags = $doc->toDocTags();
+
+check(str_contains($tags, '<title>The Title</title>'), 'tags: title');
+check(str_contains($tags, '<section_header>Intro</section_header>'), 'tags: section');
+check(str_contains($tags, '<text>First paragraph'), 'tags: text');
+check(str_contains($tags, '<list>item one</list>'), 'tags: list');
+check(str_contains($tags, '<table><row><cell>a</cell><cell>b</cell></row>'), 'tags: table');
+check(str_contains($tags, '<picture><caption>A cat</caption><uri>img.png</uri></picture>'), 'tags: picture');
+check(str_contains($tags, '<loc_10><loc_20><loc_400><loc_40><title>'), 'tags: location tokens from bbox');
+check(str_contains($tags, entTags('<script>')), 'tags: escapes tags');
+
+// ---------------------------------------------------------------------------
+section('JSON structure + round-trip');
+
+$array = $doc->toArray();
+
+check(isset($array['texts'][0]['prov'][0]['bbox']), 'json: bbox on first text');
+check(($array['texts'][0]['prov'][0]['charspan'] ?? null) === [0, 9], 'json: charspan');
+
+$confidence = null;
+
+foreach ($array['texts'] as $text) {
+    if (($text['text'] ?? '') === 'confident text') {
+        $confidence = $text['confidence'] ?? null;
+    }
+}
+
+check($confidence === 88.5, 'json: per-item confidence');
+check(isset($array['tables'][0]['prov'][0]['bbox']), 'json: bbox on table');
+
+$restored = DoclingDocument::fromArray($array)->toArray();
+check(json_encode($array['texts']) === json_encode($restored['texts']), 'roundtrip: texts identical');
+check(json_encode($array['tables']) === json_encode($restored['tables']), 'roundtrip: tables identical');
+check(json_encode($array['pictures']) === json_encode($restored['pictures']), 'roundtrip: pictures identical');
+check(str_contains(json_encode($restored, JSON_UNESCAPED_UNICODE), '"confidence":88.5'), 'roundtrip: confidence kept');
+
+// ---------------------------------------------------------------------------
+section('Chunker: structure');
+
+$empty = new DoclingDocument('empty');
+check($empty->chunks() === [], 'chunk: empty document -> no chunks');
+
+$single = new DoclingDocument('single');
+$single->addText('just one short paragraph', TextItem::LABEL_PARAGRAPH, 0, 1, [], null);
+$singleChunks = $single->chunks(100, 0);
+check(count($singleChunks) === 1, 'chunk: single paragraph -> 1 chunk');
+check($singleChunks[0]['text'] === 'just one short paragraph', 'chunk: text preserved');
+check($singleChunks[0]['page'] === 1, 'chunk: page recorded');
+
+$sectioned = new DoclingDocument('sectioned');
+$sectioned->addText('Doc', TextItem::LABEL_TITLE, 1);
+$sectioned->addText('Sec A', TextItem::LABEL_SECTION, 1);
+$sectioned->addText('alpha', TextItem::LABEL_PARAGRAPH, 0, 1);
+$sectioned->addText('beta', TextItem::LABEL_PARAGRAPH, 0, 1);
+$sectioned->addText('Sec B', TextItem::LABEL_SECTION, 1);
+$sectioned->addText('gamma', TextItem::LABEL_PARAGRAPH, 0, 2);
+
+$sectionChunks = $sectioned->chunks(500, 0);
+check(count($sectionChunks) === 2, 'chunk: heading change flushes (' . count($sectionChunks) . ')');
+check($sectionChunks[0]['headings'] === ['Sec A'], 'chunk: first headings = Sec A');
+check(str_starts_with($sectionChunks[0]['text'], 'Sec A'), 'chunk: first text prefixed with heading path');
+check(str_contains($sectionChunks[0]['text'], 'alpha') && str_contains($sectionChunks[0]['text'], 'beta'), 'chunk: first body complete');
+check($sectionChunks[1]['headings'] === ['Sec B'], 'chunk: second headings = Sec B');
+check(($sectionChunks[1]['pages'] ?? []) === [2], 'chunk: pages list');
+
+$nested = new DoclingDocument('nested');
+$nested->addText('A', TextItem::LABEL_TITLE, 1);
+$nested->addText('B', TextItem::LABEL_SECTION, 2);
+$nested->addText('C', TextItem::LABEL_SECTION, 3);
+$nested->addText('body', TextItem::LABEL_PARAGRAPH, 0);
+$nestedChunks = $nested->chunks(500, 0);
+check(count($nestedChunks) === 1, 'chunk: nested headings -> 1 chunk');
+check($nestedChunks[0]['headings'] === ['A', 'B', 'C'], 'chunk: heading path order');
+check(str_starts_with($nestedChunks[0]['text'], 'A > B > C'), 'chunk: heading path prefix');
+
+// ---------------------------------------------------------------------------
+section('Chunker: size budget, splitting, overlap, unicode');
+
+$long = new DoclingDocument('long');
+$long->addText(str_repeat('word ', 60), TextItem::LABEL_PARAGRAPH, 0, 1);
+$longChunks = $long->chunks(100, 0);
+check(count($longChunks) >= 3, 'chunk: long text split into >=3 (' . count($longChunks) . ')');
+
+$maxLen = 0;
+foreach ($longChunks as $chunk) {
+    $maxLen = max($maxLen, mb_strlen($chunk['text']));
+}
+check($maxLen <= 100, 'chunk: no chunk exceeds budget (' . $maxLen . ')');
+
+$wordBreak = true;
+foreach ($longChunks as $chunk) {
+    if (preg_match('/\bwor$/', rtrim($chunk['text'])) === 1) {
+        $wordBreak = false;
+    }
+}
+check($wordBreak, 'chunk: splits on word boundaries');
+
+$overlapDoc = new DoclingDocument('overlap');
+$p1 = str_repeat('a', 60);
+$p2 = str_repeat('b', 60);
+$overlapDoc->addText($p1, TextItem::LABEL_PARAGRAPH, 0);
+$overlapDoc->addText($p2, TextItem::LABEL_PARAGRAPH, 0);
+$overlapChunks = $overlapDoc->chunks(70, 10);
+check(count($overlapChunks) === 2, 'chunk: overlap -> 2 chunks');
+check(str_starts_with($overlapChunks[1]['text'], str_repeat('a', 10)), 'chunk: overlap carries tail into next');
+
+$unicode = new DoclingDocument('unicode');
+$unicode->addText(str_repeat('ặ', 250), TextItem::LABEL_PARAGRAPH, 0);
+$unicodeChunks = $unicode->chunks(100, 0);
+check(count($unicodeChunks) === 3, 'chunk: unicode split by characters (' . count($unicodeChunks) . ')');
+
+$unicodeTotal = 0;
+foreach ($unicodeChunks as $chunk) {
+    $unicodeTotal += mb_strlen($chunk['text']);
+}
+check($unicodeTotal === 250, 'chunk: unicode characters preserved (' . $unicodeTotal . ')');
+
+// ---------------------------------------------------------------------------
+section('Chunker: tables, pictures, lists, refs');
+
+$rich = new DoclingDocument('rich');
+$rich->addText('H', TextItem::LABEL_TITLE, 1);
+$rich->addText('first', TextItem::LABEL_LIST, 0, 1);
+$rich->addText('second', TextItem::LABEL_LIST, 0, 1);
+$rich->addTable([[['t' => 'k'], ['t' => 'v']], [['t' => 'x'], ['t' => 'y']]], [], 1);
+$rich->addPicture('p.png', ['A photo'], 1);
+
+$richChunks = $rich->chunks(500, 0);
+check(count($richChunks) === 1, 'chunk: rich doc -> 1 chunk');
+check(str_contains($richChunks[0]['text'], '- first'), 'chunk: list prefixed');
+check(str_contains($richChunks[0]['text'], 'k | v'), 'chunk: table flattened to pipes');
+check(str_contains($richChunks[0]['text'], '[A photo]'), 'chunk: picture caption');
+check(count($richChunks[0]['refs']) >= 3, 'chunk: refs collected');
+
+$direct = (new Chunker(50, 0))->chunk($single);
+check(count($direct) === 1, 'chunker: usable directly');
+
+// ---------------------------------------------------------------------------
+section('Layout bounding boxes');
+
+$analyzer = new LayoutAnalyzer(ConvertOptions::make());
+$lines = [
+    new Line('Big Heading', 50, 20, 300, 26, 24),
+    new Line('Body line one', 50, 60, 400, 12, 10),
+    new Line('Body line two', 50, 78, 400, 12, 10),
+];
+$blocks = $analyzer->analyze($lines, 612.0);
+
+check($blocks !== [], 'layout: produced blocks');
+
+$allHaveBbox = true;
+$ordered = true;
+$headingBbox = null;
+
+foreach ($blocks as $block) {
+    if (!isset($block['bbox']) || !is_array($block['bbox'])) {
+        $allHaveBbox = false;
+        continue;
+    }
+
+    $bbox = $block['bbox'];
+
+    if (($bbox['l'] ?? 1) > ($bbox['r'] ?? 0) || ($bbox['t'] ?? 1) > ($bbox['b'] ?? 0)) {
+        $ordered = false;
+    }
+
+    if (($bbox['coord_origin'] ?? '') !== 'TOPLEFT') {
+        $ordered = false;
+    }
+
+    if (($block['text'] ?? '') === 'Big Heading') {
+        $headingBbox = $bbox;
+    }
+}
+
+check($allHaveBbox, 'layout: every block has bbox');
+check($ordered, 'layout: bbox ordered + TOPLEFT');
+check($headingBbox !== null && (float) $headingBbox['t'] === 20.0, 'layout: heading bbox top = 20');
+
+// ---------------------------------------------------------------------------
+section('Language detection: scripts');
+
+$scripts = [
+    'LATIN' => 'Hello world',
+    'CYRILLIC' => 'Привет мир',
+    'ARABIC' => 'مرحبا بالعالم',
+    'HEBREW' => 'שלום עולם',
+    'THAI' => 'สวัสดีชาวโลก',
+    'DEVANAGARI' => 'नमस्ते दुनिया',
+    'HAN' => '你好世界',
+    'JAPANESE' => 'こんにちは世界',
+    'HANGUL' => '안녕하세요',
+    'GREEK' => 'Γειά σου κόσμε',
+    'TAMIL' => 'வணக்கம் உலகம்',
+    'BENGALI' => 'হ্যালো বিশ্ব',
+    'TELUGU' => 'హలో ప్రపంచం',
+    'KANNADA' => 'ನಮಸ್ಕಾರ ವಿಶ್ವ',
+    'MALAYALAM' => 'ഹലോ ലോകം',
+    'GUJARATI' => 'નમસ્તે દુનિયા',
+    'GURMUKHI' => 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ',
+    'MYANMAR' => 'မင်္ဂလာပါကမ္ဘာ',
+    'KHMER' => 'សួស្តី​ពិភពលោក',
+    'LAO' => 'ສະບາຍດີໂລກ',
+    'SINHALA' => 'හෙලෝ වර්ල්ඩ්',
+    'ETHIOPIC' => 'ሰላም ዓለም',
+];
+
+foreach ($scripts as $expected => $sample) {
+    check(LanguageDetector::script($sample) === $expected, "script: {$expected}");
+}
+
+check(LanguageDetector::script('12345 !!!') === null, 'script: no letters -> null');
+check(LanguageDetector::scriptFromOsd("Script: Latin\nScript confidence: 3.0") === 'LATIN', 'osd: Latin');
+check(LanguageDetector::scriptFromOsd('Script: Cyrillic') === 'CYRILLIC', 'osd: Cyrillic');
+check(LanguageDetector::scriptFromOsd('Script: Korean') === 'HANGUL', 'osd: Korean -> HANGUL');
+check(LanguageDetector::scriptFromOsd('nothing here') === null, 'osd: invalid -> null');
+
+// ---------------------------------------------------------------------------
+section('Language detection: Latin + non-Latin guess');
+
+$languages = [
+    'vie' => 'Tôi là kỹ sư phần mềm và đây là hồ sơ xin việc của tôi',
+    'eng' => 'This is the report and it is ready for the project',
+    'deu' => 'Das ist der Bericht und er ist nicht fertig für die Prüfung',
+    'fra' => 'Le rapport est dans une boîte et pour les autres',
+    'spa' => 'El informe está para los niños y las niñas',
+    'ita' => 'Il rapporto è della società e sono per gli utenti',
+    'por' => 'Não é uma escolha para os cidadãos com dos recursos',
+    'pol' => 'To jest książka dla niego oraz dla niej',
+    'ces' => 'Je to zpráva pro který je připraven',
+    'tur' => 'Bu rapor ığdır ve bir şey için olarak ile',
+    'hun' => 'Ez egy jelentés és nem hogy ő',
+    'ron' => 'Acesta este raportul și pentru care este gata',
+    'swe' => 'Det är en rapport och att för med',
+    'rus' => 'Это отчет и в нем не что для',
+    'ukr' => 'Це звіт і що для не',
+    'ara' => 'هذا تقرير في من على إلى',
+    'heb' => 'זה דוח של את על עם',
+    'hin' => 'यह रिपोर्ट है और के में',
+];
+
+foreach ($languages as $expected => $sample) {
+    check(LanguageDetector::guess($sample) === $expected, "guess: {$expected}");
+}
+
+check(LanguageDetector::isLatin('eng') === true, 'isLatin: eng');
+check(LanguageDetector::isLatin('vie') === true, 'isLatin: vie');
+check(LanguageDetector::isLatin('rus') === false, 'isLatin: rus');
+check(LanguageDetector::isLatin('chi_sim') === false, 'isLatin: chi_sim');
+
+check(
+    LanguageDetector::candidates('CYRILLIC', ['eng', 'rus', 'ukr']) === ['rus', 'ukr'],
+    'candidates: Cyrillic narrowed to rus/ukr'
+);
+check(
+    LanguageDetector::candidates('HAN', ['eng', 'chi_sim']) === ['chi_sim'],
+    'candidates: Han narrowed to chi_sim'
+);
+check(
+    (LanguageDetector::candidates('LATIN', ['eng', 'vie', 'deu'])[0] ?? null) === 'vie',
+    'candidates: Latin prefers vie first'
+);
+
+// ---------------------------------------------------------------------------
+section('Format conversion');
+
+$options = ConvertOptions::make()->withOcr(false);
+
+$htmlFile = $tmp . '/in.html';
+file_put_contents(
+    $htmlFile,
+    '<html><body><h1>Head</h1><p>Para text</p>'
+    . '<table><tr><th>H</th></tr><tr><td>V</td></tr></table>'
+    . '<img src="x.png" alt="pic"></body></html>'
+);
+
+$converter = Converter::make($options);
+$converted = $converter->convert($htmlFile);
+check(!$converted->isEmpty(), 'convert: html non-empty');
+check(str_contains($converted->markdown(), 'Head'), 'convert: html -> markdown');
+check(count($converted->tables()) >= 1, 'convert: html table');
+
+$converter->toFile($htmlFile, $tmp . '/out.html', 'html');
+$converter->toFile($htmlFile, $tmp . '/out.dclt', 'doctags');
+check(is_file($tmp . '/out.html') && filesize($tmp . '/out.html') > 0, 'toFile: html written');
+check(is_file($tmp . '/out.dclt') && filesize($tmp . '/out.dclt') > 0, 'toFile: doctags written');
+
+$csvFile = $tmp . '/in.csv';
+file_put_contents($csvFile, "name,qty\nalpha,1\nbeta,2\n");
+$csv = Converter::make($options)->convert($csvFile);
+check(count($csv->tables()) === 1, 'convert: csv -> one table');
+$records = $csv->tables()[0]->toRecords();
+check(($records[0]['name'] ?? '') === 'alpha', 'convert: csv records header-aware');
+
+$mdFile = $tmp . '/in.md';
+file_put_contents($mdFile, "# Title\n\nA paragraph.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n");
+$mdDoc = Converter::make($options)->convert($mdFile);
+check(str_contains($mdDoc->markdown(), 'Title'), 'convert: markdown roundtrip');
+check(count($mdDoc->tables()) >= 1, 'convert: markdown table');
+
+if (class_exists('ZipArchive')) {
+    $docxFile = $tmp . '/in.docx';
+    makeDocx($docxFile);
+    $docx = Converter::make($options)->convert($docxFile);
+    check(!$docx->isEmpty(), 'convert: docx non-empty');
+    check(str_contains($docx->markdown(), 'Docx Title'), 'convert: docx heading');
+    check(count($docx->tables()) === 1, 'convert: docx table');
+} else {
+    echo "  (skip docx: ext-zip missing)\n";
+}
+
+// ---------------------------------------------------------------------------
+section('Edge cases');
+
+$edge = new DoclingDocument('edge');
+$edge->addText('   ', TextItem::LABEL_PARAGRAPH, 0);
+check($edge->markdown() === '', 'edge: whitespace-only text renders nothing');
+
+$deep = new DoclingDocument('deep');
+$deep->addText('Too Deep', TextItem::LABEL_SECTION, 99);
+check(str_contains($deep->markdown(), '######'), 'edge: heading level clamped to 6');
+check(str_contains($deep->toHtml(), '<h6>'), 'edge: html heading clamped to 6');
+
+$chars = new DoclingDocument('unicode');
+$chars->addText('Tiếng Việt có dấu', TextItem::LABEL_PARAGRAPH, 0);
+check(str_contains($chars->toHtml(), 'Tiếng Việt có dấu'), 'edge: unicode preserved in html');
+check(str_contains($chars->toDocTags(), 'Tiếng Việt có dấu'), 'edge: unicode preserved in doctags');
+
+$quotes = new DoclingDocument('quotes');
+$quotes->addPicture('a"b.png', ['cap "quote"']);
+check(str_contains($quotes->toHtml(), 'alt="' . ent('cap "quote"') . '"'), 'edge: attribute quotes escaped');
+
+// ---------------------------------------------------------------------------
+echo "\n" . str_repeat('-', 78) . "\n";
+printf("%d checks, %d failure(s)\n", $checks, $failures);
+echo $failures === 0 ? "ALL FEATURE CHECKS PASSED\n" : "FEATURE CHECKS FAILED\n";
+
+exit($failures === 0 ? 0 : 1);

@@ -348,6 +348,7 @@ final class LayoutAnalyzer
                 'label' => $this->headingLabel($divider, $bodySize),
                 'level' => $this->headingLevel($divider, $bodySize),
                 'text' => $divider->text,
+                'bbox' => $this->bbox([$divider]),
             ];
         }
 
@@ -466,7 +467,7 @@ final class LayoutAnalyzer
             $grid = $this->asTable($block, $pageWidth);
 
             if ($grid !== null) {
-                return ['type' => 'table', 'grid' => $grid, 'captions' => []];
+                return ['type' => 'table', 'grid' => $grid, 'captions' => [], 'bbox' => $this->bbox($block)];
             }
         }
 
@@ -488,11 +489,11 @@ final class LayoutAnalyzer
             $level = $ratio >= 1.7 ? 1 : ($ratio >= 1.35 ? 2 : 3);
             $label = $level === 1 && count($block) === 1 ? TextItem::LABEL_TITLE : TextItem::LABEL_SECTION;
 
-            return ['type' => 'text', 'label' => $label, 'level' => $level, 'text' => $text];
+            return ['type' => 'text', 'label' => $label, 'level' => $level, 'text' => $text, 'bbox' => $this->bbox($block)];
         }
 
         if (preg_match('/^(?:\d+\.)+\d*\s+\S/u', $text) === 1 && mb_strlen($text) <= 180) {
-            return ['type' => 'text', 'label' => TextItem::LABEL_SECTION, 'level' => 4, 'text' => $text];
+            return ['type' => 'text', 'label' => TextItem::LABEL_SECTION, 'level' => 4, 'text' => $text, 'bbox' => $this->bbox($block)];
         }
 
         if (preg_match('/^[•·▪◦\-\*]\s+/u', $text) === 1) {
@@ -500,6 +501,7 @@ final class LayoutAnalyzer
                 'type' => 'text',
                 'label' => TextItem::LABEL_LIST,
                 'text' => (string) preg_replace('/^[•·▪◦\-\*]\s+/u', '', $text),
+                'bbox' => $this->bbox($block),
             ];
         }
 
@@ -509,10 +511,41 @@ final class LayoutAnalyzer
             return ['type' => 'text', 'label' => TextItem::LABEL_CODE, 'text' => implode("\n", array_map(
                 static fn (Line $line): string => $line->text,
                 $block
-            ))];
+            )), 'bbox' => $this->bbox($block)];
         }
 
-        return ['type' => 'text', 'label' => TextItem::LABEL_PARAGRAPH, 'text' => $text];
+        return ['type' => 'text', 'label' => TextItem::LABEL_PARAGRAPH, 'text' => $text, 'bbox' => $this->bbox($block)];
+    }
+
+    /**
+     * Axis-aligned bounding box of a set of lines, in PDF points (top-left
+     * origin, matching poppler's coordinates). Omitted when there is no geometry.
+     *
+     * @param list<Line> $lines
+     *
+     * @return array{l:float,t:float,r:float,b:float,coord_origin:string}
+     */
+    private function bbox(array $lines): array
+    {
+        $left = INF;
+        $top = INF;
+        $right = -INF;
+        $bottom = -INF;
+
+        foreach ($lines as $line) {
+            $left = min($left, $line->left);
+            $top = min($top, $line->top);
+            $right = max($right, $line->right());
+            $bottom = max($bottom, $line->bottom());
+        }
+
+        return [
+            'l' => round($left, 2),
+            't' => round($top, 2),
+            'r' => round($right, 2),
+            'b' => round($bottom, 2),
+            'coord_origin' => 'TOPLEFT',
+        ];
     }
 
     /**

@@ -116,14 +116,17 @@ final class PdfReader implements ReaderInterface
 
         foreach ($pages as $pageNumber => $page) {
             foreach ($page['blocks'] as $block) {
+                $prov = $this->blockProv($block, $pageNumber);
+
                 if (($block['type'] ?? '') === 'table') {
-                    $doc->addTable($block['grid'], $block['captions'] ?? [], $pageNumber);
+                    $doc->addTable($block['grid'], $block['captions'] ?? [], $pageNumber, $prov);
                 } else {
                     $doc->addText(
                         (string) ($block['text'] ?? ''),
                         (string) ($block['label'] ?? TextItem::LABEL_PARAGRAPH),
                         (int) ($block['level'] ?? 0),
-                        $pageNumber
+                        $pageNumber,
+                        $prov
                     );
                 }
 
@@ -138,6 +141,27 @@ final class PdfReader implements ReaderInterface
         if ($blocks === 0) {
             throw new ConversionException('PDF produced no extractable content (scanned document? enable OCR).');
         }
+    }
+
+    /**
+     * Provenance for a layout block: page, and - when the analyser produced
+     * geometry - the bounding box plus a charspan over the item text.
+     *
+     * @param array<string,mixed> $block
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function blockProv(array $block, int $page): array
+    {
+        $prov = ['page_no' => $page];
+        $bbox = $block['bbox'] ?? null;
+
+        if (is_array($bbox)) {
+            $prov['bbox'] = $bbox;
+            $prov['charspan'] = [0, mb_strlen((string) ($block['text'] ?? ''))];
+        }
+
+        return [$prov];
     }
 
     /**

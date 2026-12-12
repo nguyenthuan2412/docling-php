@@ -16,12 +16,14 @@ final class TableItem
     /**
      * @param list<list<array{t:string,rs?:int,cs?:int}>> $grid
      * @param list<string>                                $captions
+     * @param array<string,mixed>                         $prov
      */
     public function __construct(
         public readonly string $selfRef,
         public readonly array $grid,
         public readonly array $captions = [],
         public readonly ?int $page = null,
+        public readonly array $prov = [],
     ) {
     }
 
@@ -118,7 +120,9 @@ final class TableItem
             ),
         ];
 
-        if ($this->page !== null) {
+        if ($this->prov !== []) {
+            $out['prov'] = $this->prov;
+        } elseif ($this->page !== null) {
             $out['prov'] = [['page_no' => $this->page]];
         }
 

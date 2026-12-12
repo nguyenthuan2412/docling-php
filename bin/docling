@@ -73,7 +73,7 @@ Usage:
   docling setup   [--yes] [--only=pdf,ocr,doc]
 
 Options:
-  --to=md|json|txt     output format (default: md)
+  --to=md|json|txt|html|doctags   output format (default: md)
   --out=PATH           output file (single input only)
   --layout=MODE        auto | heuristic | ml   (default: auto)
   --no-ocr             disable OCR
@@ -194,7 +194,9 @@ switch ($command) {
 
                 match ($format) {
                     'json' => $document->saveJson($output),
-                    'txt' => file_put_contents($output, $document->plainText()),
+                    'txt', 'text' => file_put_contents($output, $document->plainText()),
+                    'html', 'htm' => $document->saveHtml($output),
+                    'doctags', 'dclt' => $document->saveDocTags($output),
                     default => $document->saveMarkdown($output),
                 };
             }

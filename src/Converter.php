@@ -127,7 +127,7 @@ final class Converter
     }
 
     /**
-     * Convert and write to disk. Format: json | md | txt
+     * Convert and write to disk. Format: json | md | txt | html | doctags
      */
     public function toFile(string $source, string $path, string $format = 'json', ?ConvertOptions $options = null): DoclingDocument
     {
@@ -136,6 +136,8 @@ final class Converter
         match (strtolower($format)) {
             'md', 'markdown' => $document->saveMarkdown($path),
             'txt', 'text' => file_put_contents($path, $document->plainText()),
+            'html', 'htm' => $document->saveHtml($path),
+            'doctags', 'dclt' => $document->saveDocTags($path),
             default => $document->saveJson($path),
         };
 

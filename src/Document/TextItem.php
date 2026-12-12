@@ -23,7 +23,8 @@ final class TextItem
     public const LABEL_REFERENCE = 'reference';
 
     /**
-     * @param array<string,mixed> $prov provenance (page + bounding box)
+     * @param array<string,mixed> $prov       provenance (page + bounding box)
+     * @param float|null          $confidence OCR mean confidence in [0,100], when known
      */
     public function __construct(
         public readonly string $selfRef,
@@ -32,6 +33,7 @@ final class TextItem
         public readonly int $level = 0,
         public readonly ?int $page = null,
         public readonly array $prov = [],
+        public readonly ?float $confidence = null,
     ) {
     }
 
@@ -56,6 +58,10 @@ final class TextItem
             $out['prov'] = $this->prov;
         } elseif ($this->page !== null) {
             $out['prov'] = [['page_no' => $this->page]];
+        }
+
+        if ($this->confidence !== null) {
+            $out['confidence'] = round($this->confidence, 2);
         }
 
         return $out;
