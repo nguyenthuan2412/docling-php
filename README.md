@@ -4,9 +4,14 @@ Docling-compatible document conversion for PHP — **one `composer require`, no 
 
 Converts PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS, images and DoclingDocument JSON into the same `DoclingDocument` structure docling produces (JSON + Markdown), so downstream RAG/LLM code is portable between the two.
 
+Not on Packagist yet — install straight from the repository:
+
 ```bash
-composer require zoo/docling-php
+composer config repositories.docling-php vcs https://github.com/nguyenthuan2412/docling-php
+composer require nguyenthuan2412/docling-php:dev-main
 ```
+
+Once it is published to Packagist that collapses to `composer require nguyenthuan2412/docling-php`.
 
 ```php
 use DoclingPhp\Converter;
@@ -21,7 +26,7 @@ $document->saveJson('report.json');  // DoclingDocument JSON
 
 ## Tóm tắt tiếng Việt
 
-- Cài bằng **1 lệnh**: `composer require zoo/docling-php`, không cần Python/Docker/model.
+- Cài bằng `composer require nguyenthuan2412/docling-php` (chưa có trên Packagist nên trỏ qua VCS repo — xem lệnh ở trên). Không cần Python/Docker/model.
 - Hỗ trợ **14 định dạng** như Docling (PDF, DOCX, legacy DOC, PPTX, XLSX, HTML, MD, AsciiDoc, CSV, WebVTT, XML/JATS, ảnh, audio, Docling JSON).
 - **Nhanh hơn Docling** trên tài liệu số vì không chạy model neural cho mọi trang: poppler (C++) + phân tích hình học O(n log n).
 - **Tiết kiệm RAM**: `XMLReader` streaming (O(1) theo kích thước file), xử lý PDF theo từng trang, ghi JSON streaming.

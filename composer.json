@@ -1,5 +1,5 @@
 {
-    "name": "zoo/docling-php",
+    "name": "nguyenthuan2412/docling-php",
     "description": "Docling-compatible document conversion for PHP: PDF, DOCX, PPTX, XLSX, HTML, Markdown, CSV, images -> structured DoclingDocument (JSON / Markdown). Composer-only native driver, optional full-fidelity driver via docling-serve.",
     "keywords": [
         "docling",
