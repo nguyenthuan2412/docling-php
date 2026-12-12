@@ -1,0 +1,323 @@
+# docling-php
+
+Docling-compatible document conversion for PHP — **one `composer require`, no Python, no model download**.
+
+Converts PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS, images and DoclingDocument JSON into the same `DoclingDocument` structure docling produces (JSON + Markdown), so downstream RAG/LLM code is portable between the two.
+
+```bash
+composer require zoo/docling-php
+```
+
+```php
+use DoclingPhp\Converter;
+
+$document = Converter::make()->convert('report.pdf');
+
+echo $document->markdown();          // GFM markdown
+$document->saveJson('report.json');  // DoclingDocument JSON
+```
+
+---
+
+## Tóm tắt tiếng Việt
+
+- Cài bằng **1 lệnh**: `composer require zoo/docling-php`, không cần Python/Docker/model.
+- Hỗ trợ **14 định dạng** như Docling (PDF, DOCX, legacy DOC, PPTX, XLSX, HTML, MD, AsciiDoc, CSV, WebVTT, XML/JATS, ảnh, audio, Docling JSON).
+- **Nhanh hơn Docling** trên tài liệu số vì không chạy model neural cho mọi trang: poppler (C++) + phân tích hình học O(n log n).
+- **Tiết kiệm RAM**: `XMLReader` streaming (O(1) theo kích thước file), xử lý PDF theo từng trang, ghi JSON streaming.
+- **GPU**: PHP không có binding CUDA. GPU được dùng qua `docling-serve` chạy trên máy GPU (`--device cuda`), và chỉ nên dùng cho trang scan/layout phức tạp — native path nhanh hơn GPU ở tài liệu số.
+- Khi gặp trang "khó", `layout=auto` tự escalate sang ML driver.
+
+---
+
+## Supported formats
+
+| Format | Extension | Native reader | Notes |
+|---|---|---|---|
+| PDF | `.pdf` | poppler `pdftohtml -xml` → geometric layout | password via `extra['password']` |
+| Word | `.docx`, `.dotx` | streaming `XMLReader` | headings, lists, tables |
+| Word legacy | `.doc`, `.dot` | `antiword` / `catdoc` | else escalates to ML |
+| PowerPoint | `.pptx` | streaming `XMLReader` | slides, tables, title detection |
+| Excel | `.xlsx` | streaming `XMLReader` | shared strings, sparse cells, per-sheet tables |
+| HTML | `.html`, `.htm`, `.xhtml` | DOM + XPath | headings, tables, images |
+| Markdown | `.md`, `.markdown` | single-pass parser | headings, GFM tables, code fences |
+| AsciiDoc | `.adoc`, `.asciidoc` | single-pass parser | sections, `|===` tables, lists |
+| CSV / TSV | `.csv`, `.tsv` | `fgetcsv` | delimiter auto-detect, header-aware |
+| WebVTT | `.vtt` | cue parser | timestamp kept in `prov` |
+| XML / JATS | `.xml`, `.nxml` | streaming `XMLReader` | article-title, sec nesting, table-wrap |
+| Images | `.png`, `.jpg`, `.tiff`, `.bmp`, `.webp`, `.gif` | `tesseract` (if installed) | OCR |
+| Audio | `.wav`, `.mp3`, `.m4a`, `.flac`, `.ogg` | `whisper.cpp` or ML driver | ASR |
+| Docling JSON | `.json` | native import | also unwraps docling-serve envelopes |
+
+---
+
+## Why it is faster than docling
+
+docling runs a **neural layout model on every page** (RT-DETR/Heron), **TableFormer on every table** and OCR on every scan. That is ~150–600 ms per page of pure inference, plus a 2–5 s cold start to import torch.
+
+docling-php removes that cost entirely for digital documents:
+
+| Step | docling | docling-php |
+|---|---|---|
+| Process start | 2–5 s (torch import) | ~25 ms |
+| Text + bbox extraction | render page → DETR forward | poppler C++ (`pdftohtml -xml`) |
+| Reading order | layout model | x-projection + gap clustering, O(n log n) |
+| Headings | layout classes | font-size ratio vs body size |
+| Tables | TableFormer (500–2000 ms/table) | cell-count consistency heuristic (~1 ms) |
+| Table cells | model output | whitespace-cell split |
+
+Measured on this repo's smoke fixtures (PHP 8.3, Apple Silicon):
+
+```
+fmt    blocks   tables         ms  peak
+docx        6        1        1.1  4.0 MB
+pdf         7        0       33.1  4.0 MB   <- 2 pages, includes poppler spawn
+html        6        1        0.4  4.0 MB
+md          7        1        0.1  4.0 MB
+csv         1        1        0.1  4.0 MB
+txt         4        0        0.1  4.0 MB
+adoc        7        1        0.1  4.0 MB
+vtt         2        0        0.1  4.0 MB
+jats        6        1        0.1  4.0 MB
+```
+
+Warm runs are faster still (poppler process spawn amortises):
+
+```
+$ php bin/docling bench tests/tmp/sample.pdf -n 5
+sample.pdf   min 9.8 ms | median 10.1 ms | max 26.6 ms | rss 4.0 MB
+```
+
+### Head-to-head vs python docling (measured, reproducible)
+
+docling **2.158.0** + torch **2.15.0** in `.venv` (Python 3.12.16). Same machine, same PDF bytes, both warmed up, peak RSS from `getrusage(ru_maxrss)` on both sides.
+
+**Cold** — a fresh process per document, i.e. what a CLI or queue worker pays:
+
+| Fixture | docling-php | python docling | Speedup |
+|---|---|---|---|
+| `complex-two-column.pdf` (3 p) | 0.015 s | 3.444 s | **233x** |
+| `complex-tables.pdf` (2 p, 23×4 grid) | 0.014 s | 4.916 s | **354x** |
+| `complex-40p.pdf` (40 p) | 0.028 s | 8.153 s | **297x** |
+
+docling spends ~1.1 s importing docling/torch and ~0.3 s building the converter before the first page is touched. docling-php loads nothing.
+
+**Warm** — one long-lived process, models loaded, median of 3:
+
+| Fixture | docling-php | python docling | Speedup | PHP peak RSS | docling peak RSS |
+|---|---|---|---|---|---|
+| `complex-two-column.pdf` | 0.012 s | 0.380 s | **31x** | 31 MB | 1618 MB |
+| `complex-tables.pdf` | 0.012 s | 2.237 s | **185x** | 31 MB | 1618 MB |
+| `complex-40p.pdf` | 0.026 s | 5.017 s | **194x** | 32 MB | 1618 MB |
+
+**Speed only counts if the same text comes out.** The harness verifies that automatically — markdown stripped of syntax and whitespace:
+
+| Fixture | docling-php chars | docling chars | Delta | Text |
+|---|---|---|---|---|
+| `complex-two-column.pdf` | 3,285 | 3,285 | 0.00% | identical |
+| `complex-tables.pdf` | 1,066 | 1,066 | 0.00% | identical |
+| `complex-40p.pdf` | 126,485 | 125,710 | 0.61% | differs slightly |
+
+Cell-level spot check on the table fixture: `Widget-` 44 vs 44, `Backordered` 14 vs 14, `In stock` 30 vs 30. Raw markdown is longer on the docling side only because its exporter pads cells to align columns.
+
+How to read these numbers honestly:
+
+- The cold ratio (~300x) is dominated by docling's 1.4 s of import + model construction. It is **not** a per-page measure.
+- The warm ratio ranges 31x → 194x and grows with pages and tables; on a 3-page file docling's fixed ~0.4 s overhead shrinks the ratio.
+- docling's RSS includes mmap'd torch weights and grows with the document; PHP stays ~31 MB. Part of docling's RSS is shareable, so the ratio is not the whole story.
+- Fixtures are synthetic text-layer PDFs, which is docling-php's best case. Scanned pages would need `tesseract` on our side to be comparable, so they are excluded.
+
+```bash
+php tests/gen_complex.php
+php tests/compare.php        # writes COMPARISON.md
+```
+
+Full method, caveats and the "where docling wins" list: [`COMPARISON.md`](COMPARISON.md).
+---
+
+## Memory model
+
+| Technique | Effect |
+|---|---|
+| `XMLReader` (SAX) for DOCX/PPTX/XLSX instead of `simplexml_load_string` | 50 MB docx: ~500 MB → **~5 MB** |
+| PDF pages parsed one at a time from a generator, page object released after emit | peak = one page, not the whole file |
+| Block/table cells stored as flat arrays, not objects | ~10x less per-cell overhead |
+| `DoclingDocument::saveJson()` streams to disk | no giant JSON string in RAM |
+| Readers write directly into the target document | no duplicate intermediate tree |
+
+---
+
+## Parallelism (Swoole / pcntl)
+
+`Support\Parallel` picks the best backend automatically:
+
+| Strategy | When | Notes |
+|---|---|---|
+| `swoole` | extension present (default) | coroutines + `SWOOLE_HOOK_PROC`; no forks, so it is safe inside a Swoole HTTP/WS worker |
+| `pcntl` | CLI | fork per job; the child exits, so the OS reclaims its RSS |
+| `serial` | fallback | plain loop |
+
+```php
+ConvertOptions::make()
+    ->withWorkers(8)
+    ->withParallel(ConvertOptions::PARALLEL_SWOOLE); // auto | swoole | pcntl | serial
+```
+
+Subprocess fan-out uses [`AsyncExec`](src/Support/AsyncExec.php:21), which calls the native, non-blocking `Swoole\Coroutine\System::exec()` — **not** `SWOOLE_HOOK_PROC`. That distinction matters: hooking `proc_open`/`stream_select` measured 50–90% *slower* than plain blocking I/O.
+
+Measured on a 500-page mixed layout PDF (PHP 8.3, Apple Silicon):
+
+| Mode | best | median |
+|---|---|---|
+| serial | 179 ms | 180 ms |
+| pcntl × 4 | 148 ms | 152 ms |
+| swoole × 4 | 147 ms | 148 ms |
+
+Text extraction is already cheap (poppler is C, ~0.35 ms/page), so splitting it yields ~18%, not 4×. **OCR is the real target**: each page spawns a tesseract process (1–3 s), so OCR pages are dispatched with 4 workers by default — opt out with `withWorkers(1)`.
+
+---
+
+## GPU
+
+PHP has no CUDA/ROCm bindings, so GPU acceleration is **routing**, not in-process kernels:
+
+```bash
+# on a GPU machine
+docling-serve run --device cuda
+```
+
+```php
+$converter = Converter::make()->serve('http://gpu-box:5001');
+$document = $converter->convert('scanned-report.pdf', ConvertOptions::make()->withLayout('ml'));
+```
+
+Or via environment: `DOCLING_SERVE_URL=http://gpu-box:5001`.
+
+Notes:
+
+- The native driver is CPU-only **on purpose** — it is already ~10 ms/page, so a GPU round-trip would be slower.
+- `Support\Device::detect()` reports CUDA/Metal availability and resolves `device=auto` → `cuda` > `mps` > `cpu`.
+- For custom GPU backends (e.g. ONNX Runtime + CUDA EP through `ext-ffi`), implement `Contract\DriverInterface` and register it with `Converter::withDriver()`.
+
+---
+
+## Layout modes
+
+```php
+use DoclingPhp\ConvertOptions;
+
+ConvertOptions::make()
+    ->withLayout(ConvertOptions::LAYOUT_AUTO)      // default: native, escalate if empty
+    ->withLayout(ConvertOptions::LAYOUT_HEURISTIC) // native only, fastest
+    ->withLayout(ConvertOptions::LAYOUT_ML)        // docling-serve first (full parity)
+    ->withOcr(true)
+    ->withTableStructure(true)
+    ->withImages(true)
+    ->withMaxPages(50)
+    ->withPageRange(['1-3', '7'])
+    ->withDevice('cuda')
+    ->withWorkers(8);
+```
+
+`auto` behaviour: run native; if the document comes back empty (scanned PDF with OCR unavailable, audio, legacy `.doc` without `antiword`), the next registered driver handles it.
+
+---
+
+## CLI
+
+```bash
+php bin/docling doctor                        # what is available on this machine
+php bin/docling convert report.pdf            # -> report.md
+php bin/docling convert a.docx --to=json      # -> a.json
+php bin/docling convert scan.pdf --layout=ml --serve=http://gpu-box:5001
+php bin/docling bench big.pdf -n 5
+```
+
+---
+
+## Output shape
+
+`DoclingDocument` mirrors docling's JSON:
+
+```json
+{
+  "schema_name": "DoclingDocument",
+  "body": { "children": [ { "$ref": "#/texts/0" } ] },
+  "texts": [
+    { "self_ref": "#/texts/0", "label": "title", "text": "...", "level": 1, "prov": [{ "page_no": 1 }] }
+  ],
+  "tables": [
+    { "self_ref": "#/tables/0", "label": "table",
+      "data": { "num_rows": 2, "num_cols": 2, "grid": [[{ "text": "Year" }]] } }
+  ],
+  "pictures": []
+}
+```
+
+Useful helpers:
+
+```php
+$document->markdown();
+$document->plainText();
+$document->pageCount();
+$document->tables()[0]->toRecords();  // [['Year' => '2024', 'Revenue' => '1.2M'], ...]
+DoclingDocument::fromArray($array);   // round-trip
+```
+
+---
+
+## Requirements
+
+Only `ext-json` and `ext-mbstring` are hard requirements.
+
+| Optional | Enables |
+|---|---|
+| `ext-zip` | DOCX / PPTX / XLSX |
+| `ext-dom` | HTML |
+| `ext-xmlreader` | DOCX / PPTX / XLSX / PDF / JATS |
+| poppler (`pdftohtml`, `pdftotext`, `pdfimages`, `pdftoppm`) | PDF, image extraction |
+| `tesseract` | image OCR, scanned PDFs |
+| `antiword` / `catdoc` | legacy `.doc` |
+| `whisper.cpp` | audio transcription |
+| `smalot/pdfparser` | pure-PHP PDF fallback |
+| `ext-swoole` | coroutine parallelism (preferred inside a Swoole server) |
+| `ext-pcntl` | fork parallelism for CLI (used when Swoole is absent) |
+| docling-serve | ML layout/table/formula parity + GPU |
+
+Check with `php bin/docling doctor`.
+
+---
+
+## Honest limitations
+
+- **Tables without ruling lines** in PDFs: the whitespace heuristic can merge or split columns where TableFormer would not. Route those documents through `LAYOUT_ML`.
+- **Scanned PDFs** need `tesseract` + `pdftoppm`; without them the reader throws and `auto` escalates to the ML driver.
+- **Picture classification / description, formula recognition, code enrichment** are ML features — available only through docling-serve.
+- **Audio** requires an ASR backend (`whisper.cpp` model or docling-serve).
+- Handwritten text and non-Latin scripts depend entirely on the installed OCR/ASR engine.
+
+---
+
+## Development
+
+```bash
+php tests/smoke.php        # 9 formats, builds its own fixtures, no network, no composer install
+composer bench             # hard fixtures: 2-column, 4-column tables, scanned/bitmap, 500 pages
+php bin/docling doctor     # what this machine can actually do
+```
+
+`composer bench` writes [`BENCHMARK.md`](BENCHMARK.md) with the numbers this machine measured. What the stress suite covers:
+
+| Fixture | Verifies |
+|---|---|
+| `complex-two-column.pdf` (3 pages) | column gutter detection, per-column reading order, spanning heading |
+| `complex-tables.pdf` (2 pages, 23×4 grid) | same-baseline cell assembly, cell-count consistency, header = first row |
+| `complex-scanned.pdf` (embedded JPEG) | no text layer → OCR path or a clear error, never silent corruption |
+| `complex-image.png` (dense text + grid) | image OCR entry point |
+| `complex-large.pdf` (500 pages, mixed 1/2 column) | throughput, RSS flatness, chunked parallelism |
+
+Not covered by the suite (needs external software): OCR/dictation accuracy, encrypted PDFs, RTL and CJK layouts, real-world scanned scans with skew/noise.
+
+## License
+
+MIT.

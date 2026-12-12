@@ -1,0 +1,248 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+$autoload = dirname(__DIR__) . '/vendor/autoload.php';
+
+if (is_file($autoload)) {
+    require $autoload;
+} else {
+    spl_autoload_register(static function (string $class): void {
+        $prefix = 'DoclingPhp\\';
+
+        if (!str_starts_with($class, $prefix)) {
+            return;
+        }
+
+        $file = dirname(__DIR__) . '/src/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+
+        if (is_file($file)) {
+            require $file;
+        }
+    });
+}
+
+use DoclingPhp\Converter;
+use DoclingPhp\ConvertOptions;
+
+$argv = $_SERVER['argv'] ?? [];
+array_shift($argv);
+$command = $argv[0] ?? 'help';
+array_shift($argv);
+
+$flags = [];
+$inputs = [];
+
+$valueFlags = ['to', 'out', 'layout', 'serve', 'max-pages', 'n', 'workers', 'device', 'pages', 'parallel'];
+$count = count($argv);
+
+for ($index = 0; $index < $count; $index++) {
+    $argument = $argv[$index];
+
+    if (!str_starts_with($argument, '-')) {
+        $inputs[] = $argument;
+        continue;
+    }
+
+    $name = ltrim($argument, '-');
+
+    if (str_contains($name, '=')) {
+        [$name, $value] = explode('=', $name, 2);
+        $flags[$name] = $value;
+        continue;
+    }
+
+    if (in_array($name, $valueFlags, true) && isset($argv[$index + 1])) {
+        $flags[$name] = $argv[++$index];
+        continue;
+    }
+
+    $flags[$name] = true;
+}
+
+function usage(): void
+{
+    echo <<<TXT
+docling-php — Docling-compatible document conversion for PHP
+
+Usage:
+  docling convert <file...> [options]
+  docling bench   <file> [-n 5]
+  docling doctor
+
+Options:
+  --to=md|json|txt     output format (default: md)
+  --out=PATH           output file (single input only)
+  --layout=MODE        auto | heuristic | ml   (default: auto)
+  --no-ocr             disable OCR
+  --no-tables          disable table structure
+  --images             include image references
+  --serve=URL          docling-serve base URL (enables the ML driver)
+  --max-pages=N        limit pages
+
+TXT;
+}
+
+function optionsFromFlags(array $flags): ConvertOptions
+{
+    $options = ConvertOptions::make();
+
+    if (isset($flags['layout'])) {
+        $options = $options->withLayout((string) $flags['layout']);
+    }
+
+    if (isset($flags['no-ocr'])) {
+        $options = $options->withOcr(false);
+    }
+
+    if (isset($flags['no-tables'])) {
+        $options = $options->withTableStructure(false);
+    }
+
+    if (isset($flags['images'])) {
+        $options = $options->withImages(true);
+    }
+
+    if (isset($flags['max-pages'])) {
+        $options = $options->withMaxPages((int) $flags['max-pages']);
+    }
+
+    if (isset($flags['workers'])) {
+        $options = $options->withWorkers((int) $flags['workers']);
+    }
+
+    if (isset($flags['device'])) {
+        $options = $options->withDevice((string) $flags['device']);
+    }
+
+    if (isset($flags['pages'])) {
+        $options = $options->withPageRange(explode(',', (string) $flags['pages']));
+    }
+
+    if (isset($flags['parallel'])) {
+        $options = $options->withParallel((string) $flags['parallel']);
+    }
+
+    return $options;
+}
+
+function converterFromFlags(array $flags, ConvertOptions $options): Converter
+{
+    $converter = Converter::make($options);
+
+    if (isset($flags['serve'])) {
+        $converter->serve((string) $flags['serve']);
+    }
+
+    return $converter;
+}
+
+switch ($command) {
+    case 'convert':
+        if ($inputs === []) {
+            usage();
+            exit(1);
+        }
+
+        $options = optionsFromFlags($flags);
+        $converter = converterFromFlags($flags, $options);
+        $format = strtolower((string) ($flags['to'] ?? 'md'));
+        $failed = 0;
+
+        foreach ($inputs as $input) {
+            $started = microtime(true);
+
+            try {
+                $document = $converter->convert($input, $options);
+            } catch (Throwable $exception) {
+                fwrite(STDERR, sprintf("✗ %s: %s\n", $input, $exception->getMessage()));
+                $failed++;
+                continue;
+            }
+
+            $elapsed = (microtime(true) - $started) * 1000.0;
+
+            if (($flags['out'] ?? null) !== null && count($inputs) === 1) {
+                $converter->toFile($input, (string) $flags['out'], $format, $options);
+                $output = (string) $flags['out'];
+            } else {
+                $output = dirname($input) . '/' . pathinfo($input, PATHINFO_FILENAME) . '.' . $format;
+
+                match ($format) {
+                    'json' => $document->saveJson($output),
+                    'txt' => file_put_contents($output, $document->plainText()),
+                    default => $document->saveMarkdown($output),
+                };
+            }
+
+            printf(
+                "✓ %s -> %s  (%d blocks, %d pages, %.1f ms)\n",
+                basename($input),
+                $output,
+                count($document->body()),
+                $document->pageCount(),
+                $elapsed
+            );
+        }
+
+        exit($failed > 0 ? 1 : 0);
+
+    case 'bench':
+        if ($inputs === []) {
+            usage();
+            exit(1);
+        }
+
+        $iterations = max(1, (int) ($flags['n'] ?? 5));
+        $options = optionsFromFlags($flags);
+        $converter = converterFromFlags($flags, $options);
+
+        foreach ($inputs as $input) {
+            $times = [];
+
+            for ($i = 0; $i < $iterations; $i++) {
+                $started = microtime(true);
+                $converter->convert($input, $options);
+                $times[] = (microtime(true) - $started) * 1000.0;
+            }
+
+            sort($times);
+            printf(
+                "%-40s min %.1f ms | median %.1f ms | max %.1f ms | rss %.1f MB\n",
+                basename($input),
+                $times[0],
+                $times[(int) floor(count($times) / 2)],
+                $times[count($times) - 1],
+                memory_get_peak_usage(true) / 1048576
+            );
+        }
+
+        exit(0);
+
+    case 'doctor':
+        $checks = [
+            'php' => PHP_VERSION,
+            'ext-zip' => extension_loaded('zip') ? 'yes' : 'MISSING (docx/pptx/xlsx)',
+            'ext-dom' => extension_loaded('dom') ? 'yes' : 'MISSING (html)',
+            'ext-xmlreader' => class_exists(XMLReader::class) ? 'yes' : 'MISSING (docx/pptx/xlsx/pdf)',
+            'ext-curl' => extension_loaded('curl') ? 'yes' : 'optional',
+            'pdftohtml' => DoclingPhp\Support\Process::which('pdftohtml') ?? 'MISSING (pdf)',
+            'pdftotext' => DoclingPhp\Support\Process::which('pdftotext') ?? 'MISSING (pdf fallback)',
+            'pdftoppm' => DoclingPhp\Support\Process::which('pdftoppm') ?? 'MISSING (pdf OCR)',
+            'tesseract' => DoclingPhp\Support\Process::which('tesseract') ?? 'MISSING (image OCR)',
+            'gpu' => DoclingPhp\Support\Device::summary(),
+            'parallel' => DoclingPhp\Support\Parallel::resolve((string) (getenv('DOCLING_PARALLEL') ?: 'auto')),
+            'docling-serve' => (string) (getenv('DOCLING_SERVE_URL') ?: 'not configured'),
+        ];
+
+        foreach ($checks as $name => $value) {
+            printf("%-16s %s\n", $name, $value);
+        }
+
+        exit(0);
+
+    default:
+        usage();
+        exit(0);
+}

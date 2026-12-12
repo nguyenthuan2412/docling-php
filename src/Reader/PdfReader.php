@@ -1,0 +1,545 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DoclingPhp\Reader;
+
+use DoclingPhp\Contract\ReaderInterface;
+use DoclingPhp\ConvertOptions;
+use DoclingPhp\DoclingDocument;
+use DoclingPhp\Document\TextItem;
+use DoclingPhp\Exception\ConversionException;
+use DoclingPhp\Layout\LayoutAnalyzer;
+use DoclingPhp\Support\AsyncExec;
+use DoclingPhp\Support\Mime;
+use DoclingPhp\Support\Parallel;
+use DoclingPhp\Support\Process;
+
+/**
+ * PDF reader.
+ *
+ * Backend order:
+ *   1. pdftohtml -xml   -> line text + bbox + font size (best quality, C speed)
+ *   2. pdftotext -layout-> plain text fallback
+ *   3. smalot/pdfparser -> pure PHP fallback (if the package is installed)
+ *   4. pdftoppm+tesseract -> OCR for scanned pages (opt-in via ConvertOptions::ocr)
+ *
+ * No model inference, so a 50 page digital PDF is typically parsed in
+ * well under a second.
+ */
+final class PdfReader implements ReaderInterface
+{
+    public function name(): string
+    {
+        return 'pdf';
+    }
+
+    public function supports(string $path): bool
+    {
+        return Mime::isPdf($path) || Mime::extension($path) === 'pdf';
+    }
+
+    public function read(string $path, DoclingDocument $doc, ConvertOptions $options): void
+    {
+        $real = realpath($path);
+
+        if ($real === false) {
+            throw new ConversionException(sprintf('File not found: %s', $path));
+        }
+
+        if (Process::available('pdftohtml')) {
+            $this->readWithPdfToHtml($real, $doc, $options);
+
+            return;
+        }
+
+        if (Process::available('pdftotext')) {
+            $this->readWithPdfToText($real, $doc, $options);
+
+            return;
+        }
+
+        if (class_exists(\Smalot\PdfParser\Parser::class)) {
+            $this->readWithSmalot($real, $doc, $options);
+
+            return;
+        }
+
+        throw new ConversionException(
+            'No PDF backend available. Install poppler ("brew install poppler" / "apt install poppler-utils") '
+            . 'or require "smalot/pdfparser".'
+        );
+    }
+
+    private function readWithPdfToHtml(string $real, DoclingDocument $doc, ConvertOptions $options): void
+    {
+        $files = $this->extractChunks($real, $options);
+        $analyzer = new LayoutAnalyzer($options);
+        $parser = new PdfPageParser();
+
+        /** @var array<int,array{ocr:bool,blocks:list<array<string,mixed>>}> $pages */
+        $pages = [];
+
+        try {
+            foreach ($files as $file) {
+                foreach ($parser->pages($file) as $page) {
+                    $needsOcr = $page->textLength() < 20 && $options->ocr && $this->ocrAvailable();
+
+                    $pages[$page->number] = [
+                        'ocr' => $needsOcr,
+                        'blocks' => $needsOcr ? [] : $analyzer->analyze($page->lines, $page->width),
+                    ];
+
+                    // release the page immediately - keeps RSS flat on long docs
+                    unset($page);
+                }
+            }
+        } finally {
+            foreach ($files as $file) {
+                @unlink($file);
+            }
+        }
+
+        $this->runOcr($pages, $real, $options);
+
+        ksort($pages);
+        $blocks = 0;
+
+        foreach ($pages as $pageNumber => $page) {
+            foreach ($page['blocks'] as $block) {
+                if (($block['type'] ?? '') === 'table') {
+                    $doc->addTable($block['grid'], $block['captions'] ?? [], $pageNumber);
+                } else {
+                    $doc->addText(
+                        (string) ($block['text'] ?? ''),
+                        (string) ($block['label'] ?? TextItem::LABEL_PARAGRAPH),
+                        (int) ($block['level'] ?? 0),
+                        $pageNumber
+                    );
+                }
+
+                $blocks++;
+            }
+        }
+
+        if ($options->imageExtraction) {
+            $this->extractImages($real, $options, $doc);
+        }
+
+        if ($blocks === 0) {
+            throw new ConversionException('PDF produced no extractable content (scanned document? enable OCR).');
+        }
+    }
+
+    /**
+     * OCR every page that has no usable text layer, in parallel.
+     *
+     * OCR is 100-1000x more expensive than text extraction (one tesseract
+     * process per page), so this is where workers actually pay off. Results
+     * are collected into the page map, which is emitted in page order by the
+     * caller.
+     *
+     * @param array<int,array{ocr:bool,blocks:list<array<string,mixed>>}> $pages
+     */
+    private function runOcr(array &$pages, string $real, ConvertOptions $options): void
+    {
+        $targets = [];
+
+        foreach ($pages as $pageNumber => $page) {
+            if ($page['ocr']) {
+                $targets[] = $pageNumber;
+            }
+        }
+
+        if ($targets === []) {
+            return;
+        }
+
+        $pdftoppm = Process::which('pdftoppm');
+        $tesseract = Process::which('tesseract');
+
+        if ($pdftoppm === null || $tesseract === null) {
+            return;
+        }
+
+        $jobs = [];
+
+        foreach ($targets as $pageNumber) {
+            $target = tempnam(sys_get_temp_dir(), 'docling-ocr-txt-');
+            $prefix = tempnam(sys_get_temp_dir(), 'docling-ocr-');
+
+            if ($target === false || $prefix === false) {
+                continue;
+            }
+
+            @unlink($prefix);
+
+            $jobs[] = [
+                'page' => $pageNumber,
+                'file' => $target,
+                'cleanup' => [$prefix . '.png'],
+                'timeout' => $options->timeout,
+                // rasterise the page, then OCR it - one shell-free step each
+                'pre' => [
+                    $pdftoppm, '-f', (string) $pageNumber, '-l', (string) $pageNumber,
+                    '-r', '200', '-gray', '-png', '-singlefile', $real, $prefix,
+                ],
+                'argv' => [$tesseract, $prefix . '.png', 'stdout', '--psm', '3'],
+            ];
+        }
+
+        // OCR is expensive enough to parallelise by default (opt out with workers = 1).
+        $workers = $options->workers > 0 ? $options->workers : 4;
+
+        AsyncExec::runToFiles($jobs, $workers, $options->parallel);
+
+        foreach ($jobs as $job) {
+            $text = is_file($job['file']) ? (string) file_get_contents($job['file']) : '';
+            @unlink($job['file']);
+
+            foreach ($job['cleanup'] as $path) {
+                @unlink($path);
+            }
+
+            $blocks = [];
+
+            foreach ($this->paragraphs($text) as $paragraph) {
+                $blocks[] = ['type' => 'text', 'label' => TextItem::LABEL_PARAGRAPH, 'text' => $paragraph];
+            }
+
+            $pages[$job['page']]['blocks'] = $blocks;
+        }
+    }
+
+    /**
+     * Runs pdftohtml over one or more page ranges.
+     *
+     * With workers > 1 and pcntl available the ranges run in parallel child
+     * processes; each child writes its own temp file and then exits, so the OS
+     * reclaims its memory before the parent streams the XML back in order.
+     *
+     * @return list<string> temp files, in page order
+     */
+    private function extractChunks(string $real, ConvertOptions $options): array
+    {
+        [$first, $last] = $this->pageBounds($options);
+        $workers = $this->workerCount($options);
+        // pdfinfo costs ~10 ms - only pay for it when we can actually split work
+        $total = $workers > 1 ? $this->pageCount($real) : 0;
+        $ranges = $this->ranges($first, $last, $total, $workers);
+
+        $jobs = [];
+
+        foreach ($ranges as [$from, $to]) {
+            $file = tempnam(sys_get_temp_dir(), 'docling-chunk-');
+
+            if ($file === false) {
+                continue;
+            }
+
+            $jobs[] = [
+                'argv' => $this->buildPdfToHtmlCommand($real, $from, $to, $options),
+                'file' => $file,
+                'timeout' => $options->timeout,
+            ];
+        }
+
+        AsyncExec::runToFiles($jobs, $workers, $options->parallel);
+
+        $ordered = [];
+
+        foreach ($jobs as $job) {
+            if (is_file($job['file']) && (int) filesize($job['file']) > 0) {
+                $ordered[] = $job['file'];
+            } else {
+                @unlink($job['file']);
+            }
+        }
+
+        if ($ordered === []) {
+            throw new ConversionException('pdftohtml produced no output.');
+        }
+
+        return $ordered;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function buildPdfToHtmlCommand(string $real, ?int $from, ?int $to, ConvertOptions $options): array
+    {
+        $command = [Process::which('pdftohtml'), '-q', '-xml', '-i'];
+
+        $password = $options->extra['password'] ?? null;
+
+        if (is_string($password) && $password !== '') {
+            $command[] = '-upw';
+            $command[] = $password;
+        }
+
+        $command[] = '-stdout';
+
+        if ($from !== null && $from > 0) {
+            $command[] = '-f';
+            $command[] = (string) $from;
+        }
+
+        if ($to !== null && $to > 0) {
+            $command[] = '-l';
+            $command[] = (string) $to;
+        }
+
+        $command[] = $real;
+
+        return $command;
+    }
+
+    /**
+     * @return list<array{0:int,1:int}>
+     */
+    private function ranges(int $first, int $last, int $total, int $workers): array
+    {
+        if ($workers <= 1 || $total <= 1) {
+            return [[$first, $last]];
+        }
+
+        $from = $first > 0 ? $first : 1;
+        $to = $last > 0 ? min($last, $total) : $total;
+
+        if ($to - $from + 1 <= 1) {
+            return [[$first, $last]];
+        }
+
+        $size = (int) ceil(($to - $from + 1) / $workers);
+        $size = max(1, $size);
+        $ranges = [];
+
+        for ($page = $from; $page <= $to; $page += $size) {
+            $ranges[] = [$page, min($to, $page + $size - 1)];
+        }
+
+        return $ranges;
+    }
+
+    private function workerCount(ConvertOptions $options): int
+    {
+        if (!function_exists('pcntl_fork')) {
+            return 1;
+        }
+
+        // Forking from a library must be opt-in: $options->workers <= 1 stays serial.
+        return $options->workers > 1 ? min(16, $options->workers) : 1;
+    }
+
+    private function pageCount(string $real): int
+    {
+        if (!Process::available('pdfinfo')) {
+            return 0;
+        }
+
+        try {
+            $output = Process::run([Process::which('pdfinfo'), $real], null, 15);
+        } catch (ConversionException) {
+            return 0;
+        }
+
+        return preg_match('/^Pages:\s+(\d+)/m', $output, $m) === 1 ? (int) $m[1] : 0;
+    }
+
+    /**
+     * Raster images embedded in the PDF, written next to the document (or to
+     * $options->extra['image_output_dir']).
+     */
+    private function extractImages(string $real, ConvertOptions $options, DoclingDocument $doc): void
+    {
+        if (!Process::available('pdfimages')) {
+            return;
+        }
+
+        $directory = $options->extra['image_output_dir'] ?? null;
+
+        if (!is_string($directory) || $directory === '') {
+            $directory = sys_get_temp_dir() . '/docling-images-' . bin2hex(random_bytes(4));
+        }
+
+        if (!is_dir($directory) && !@mkdir($directory, 0777, true) && !is_dir($directory)) {
+            return;
+        }
+
+        $prefix = rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'image';
+
+        try {
+            Process::run([Process::which('pdfimages'), '-png', $real, $prefix], null, $options->timeout);
+        } catch (ConversionException) {
+            return;
+        }
+
+        foreach (glob($prefix . '-*.*') ?: [] as $file) {
+            if (@filesize($file) < 8192) {
+                @unlink($file);
+                continue;
+            }
+
+            $doc->addPicture($file);
+        }
+    }
+
+    private function readWithPdfToText(string $real, DoclingDocument $doc, ConvertOptions $options): void
+    {
+        [$first, $last] = $this->pageBounds($options);
+        $command = [Process::which('pdftotext'), '-layout', '-enc', 'UTF-8'];
+
+        if ($first > 0) {
+            $command[] = '-f';
+            $command[] = (string) $first;
+        }
+
+        if ($last > 0) {
+            $command[] = '-l';
+            $command[] = (string) $last;
+        }
+
+        $command[] = $real;
+        $command[] = '-';
+
+        $text = Process::run($command, null, $options->timeout);
+
+        if (trim($text) === '' && $options->ocr && $this->ocrAvailable()) {
+            $this->readWithOcr($real, $doc, $options);
+
+            return;
+        }
+
+        $pages = explode("\f", $text);
+        $pageNumber = 0;
+
+        foreach ($pages as $pageText) {
+            if (trim($pageText) === '') {
+                continue;
+            }
+
+            $pageNumber++;
+
+            foreach ($this->paragraphs($pageText) as $paragraph) {
+                $doc->addText($paragraph, TextItem::LABEL_PARAGRAPH, 0, $pageNumber);
+            }
+        }
+    }
+
+    private function readWithSmalot(string $real, DoclingDocument $doc, ConvertOptions $options): void
+    {
+        $parser = new \Smalot\PdfParser\Parser();
+        $pdf = $parser->parseFile($real);
+        $pageNumber = 0;
+
+        foreach ($pdf->getPages() as $page) {
+            $pageNumber++;
+
+            foreach ($this->paragraphs($page->getText()) as $paragraph) {
+                $doc->addText($paragraph, TextItem::LABEL_PARAGRAPH, 0, $pageNumber);
+            }
+        }
+    }
+
+    private function readWithOcr(string $real, DoclingDocument $doc, ConvertOptions $options): void
+    {
+        $limit = $options->maxPages > 0 ? $options->maxPages : 10;
+
+        for ($page = 1; $page <= $limit; $page++) {
+            $text = $this->ocrPage($real, $page, $options);
+
+            if ($text === null || trim($text) === '') {
+                break;
+            }
+
+            foreach ($this->paragraphs($text) as $paragraph) {
+                $doc->addText($paragraph, TextItem::LABEL_PARAGRAPH, 0, $page);
+            }
+        }
+    }
+
+    private function ocrPage(string $real, int $pageNumber, ConvertOptions $options): ?string
+    {
+        $prefix = (string) tempnam(sys_get_temp_dir(), 'docling-ocr-');
+        @unlink($prefix);
+
+        try {
+            Process::run([
+                Process::which('pdftoppm'),
+                '-f', (string) $pageNumber,
+                '-l', (string) $pageNumber,
+                '-r', '200',
+                '-gray',
+                '-png',
+                '-singlefile',
+                $real,
+                $prefix,
+            ], null, $options->timeout);
+        } catch (ConversionException) {
+            return null;
+        }
+
+        $image = $prefix . '.png';
+
+        if (!is_file($image)) {
+            return null;
+        }
+
+        try {
+            $text = Process::run([Process::which('tesseract'), $image, 'stdout', '--psm', '3'], null, $options->timeout);
+        } catch (ConversionException) {
+            $text = null;
+        } finally {
+            @unlink($image);
+        }
+
+        return $text === null ? null : trim($text);
+    }
+
+    private function ocrAvailable(): bool
+    {
+        return Process::available('pdftoppm') && Process::available('tesseract');
+    }
+
+    /**
+     * @return array{0:int,1:int} [first, last] page bounds, 0 = unbounded
+     */
+    private function pageBounds(ConvertOptions $options): array
+    {
+        $first = 0;
+        $last = $options->maxPages > 0 ? $options->maxPages : 0;
+
+        if ($options->pageRange !== []) {
+            $range = $options->pageRange[0];
+
+            if (preg_match('/^(\d+)\s*-\s*(\d+)$/', $range, $m) === 1) {
+                $first = (int) $m[1];
+                $last = (int) $m[2];
+            } elseif (preg_match('/^(\d+)$/', $range, $m) === 1) {
+                $first = (int) $m[1];
+                $last = (int) $m[1];
+            }
+        }
+
+        return [$first, $last];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function paragraphs(string $text): array
+    {
+        $blocks = preg_split('/\n\s*\n/u', str_replace("\r\n", "\n", $text)) ?: [];
+        $out = [];
+
+        foreach ($blocks as $block) {
+            $paragraph = trim((string) preg_replace('/[ \t]+/u', ' ', $block));
+
+            if ($paragraph !== '') {
+                $out[] = $paragraph;
+            }
+        }
+
+        return $out;
+    }
+}

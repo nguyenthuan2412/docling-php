@@ -1,0 +1,57 @@
+{
+    "name": "zoo/docling-php",
+    "description": "Docling-compatible document conversion for PHP: PDF, DOCX, PPTX, XLSX, HTML, Markdown, CSV, images -> structured DoclingDocument (JSON / Markdown). Composer-only native driver, optional full-fidelity driver via docling-serve.",
+    "keywords": [
+        "docling",
+        "document",
+        "pdf",
+        "docx",
+        "markdown",
+        "layout",
+        "table-extraction",
+        "ocr",
+        "rag",
+        "llm"
+    ],
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.2",
+        "ext-json": "*",
+        "ext-mbstring": "*"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.0"
+    },
+    "suggest": {
+        "ext-zip": "Required to read DOCX / PPTX / XLSX containers natively",
+        "ext-dom": "Required to parse HTML input natively",
+        "ext-curl": "Faster HTTP transport for the docling-serve driver",
+        "ext-swoole": "Coroutine-based page parallelism, safe inside a Swoole server worker",
+        "ext-pcntl": "Fork-based page parallelism for CLI workers",
+        "smalot/pdfparser": "Pure-PHP PDF text extraction when poppler (pdftotext) is not installed",
+        "phpoffice/phpword": "Legacy .doc (binary Word 97) support",
+        "guzzlehttp/guzzle": "Alternative PSR-18 HTTP client for the docling-serve driver"
+    },
+    "autoload": {
+        "psr-4": {
+            "DoclingPhp\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "DoclingPhp\\Tests\\": "tests/"
+        }
+    },
+    "bin": [
+        "bin/docling"
+    ],
+    "config": {
+        "sort-packages": true
+    },
+    "scripts": {
+        "smoke": "php tests/smoke.php",
+        "bench": "php tests/gen_complex.php && php tests/bench_complex.php",
+        "compare": "php tests/gen_complex.php && php tests/compare.php"
+    }
+}

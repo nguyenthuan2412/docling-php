@@ -1,0 +1,616 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DoclingPhp\Layout;
+
+use DoclingPhp\ConvertOptions;
+use DoclingPhp\Document\TextItem;
+
+/**
+ * Geometric layout analysis: replaces the ML layout model for digital PDFs.
+ *
+ * Pipeline per page:
+ *   1. body font size  (character-weighted mode) - baseline for headings
+ *   2. column bands    (x-projection profile over narrow lines)
+ *   3. reading order   (spanning lines split the page into vertical segments,
+ *                       then bands are read left -> right, top -> bottom)
+ *   4. block grouping  (vertical gap + font size + horizontal overlap)
+ *   5. classification  (table / heading / list / paragraph / code)
+ *
+ * Everything here is O(n log n) on the number of lines - typically a few
+ * thousand per page - so it costs sub-milliseconds, versus hundreds of ms for
+ * a DETR forward pass over the rendered page image.
+ */
+final class LayoutAnalyzer
+{
+    /** Lines narrower than this fraction of the page take part in column detection. */
+    private const NARROW = 0.55;
+
+    /** Lines wider than this are treated as full-width / spanning elements. */
+    private const SPANNING = 0.65;
+
+    public function __construct(private readonly ConvertOptions $options)
+    {
+    }
+
+    /**
+     * @param list<Line> $lines
+     *
+     * @return list<array<string,mixed>> blocks: ['type'=>'text'|'table', ...]
+     */
+    public function analyze(array $lines, float $pageWidth): array
+    {
+        if ($lines === []) {
+            return [];
+        }
+
+        $pageWidth = $pageWidth > 1 ? $pageWidth : 612.0;
+        $bands = $this->bands($lines, $pageWidth);
+
+        if (count($bands) <= 1) {
+            $rows = $this->assembleRows($lines);
+
+            return $this->classifyAll($this->groupBlocks($rows), $this->bodySize($rows), $pageWidth);
+        }
+
+        /** @var array<int,list<Line>> $perBand */
+        $perBand = array_fill(0, count($bands), []);
+        $spanning = [];
+
+        foreach ($lines as $line) {
+            if ($line->width > self::SPANNING * $pageWidth) {
+                $spanning[] = $line;
+                continue;
+            }
+
+            $perBand[$this->bandOf($line, $bands)][] = $line;
+        }
+
+        // Table pages show up as several narrow bands (each cell is a separate
+        // poppler text run); two-column text shows up as bands whose lines fill
+        // the band width. Only in the table case may runs sharing a baseline be
+        // joined back into one row.
+        if ($this->looksLikeTable($perBand, $bands)) {
+            $rows = $this->assembleRows($lines);
+
+            return $this->classifyAll($this->groupBlocks($rows), $this->bodySize($rows), $pageWidth);
+        }
+
+        $rows = $spanning;
+
+        foreach ($perBand as $bandLines) {
+            foreach ($this->assembleRows($bandLines) as $row) {
+                $rows[] = $row;
+            }
+        }
+
+        return $this->multiColumn($rows, $bands, $this->bodySize($rows), $pageWidth);
+    }
+
+    /**
+     * @param array<int,list<Line>>               $perBand
+     * @param list<array{left:float,right:float}> $bands
+     */
+    private function looksLikeTable(array $perBand, array $bands): bool
+    {
+        $active = 0;
+        $narrow = 0;
+
+        foreach ($perBand as $index => $bandLines) {
+            if ($bandLines === []) {
+                continue;
+            }
+
+            $active++;
+            $bandWidth = max(1.0, $bands[$index]['right'] - $bands[$index]['left']);
+            $total = 0.0;
+
+            foreach ($bandLines as $line) {
+                $total += $line->width;
+            }
+
+            if (($total / count($bandLines)) < 0.55 * $bandWidth) {
+                $narrow++;
+            }
+        }
+
+        // Two bands of short lines are a two-column article, not a table.
+        // A real table has at least three columns whose cells are all narrow.
+        return $active >= 3 && $narrow === $active;
+    }
+
+    /**
+     * Joins text runs that share a baseline into a single logical row.
+     *
+     * poppler emits one <text> element per positioned run, so a table row like
+     * "Widget-1 | 10 | 2.50 | In stock" arrives as four separate lines. Large
+     * horizontal gaps become triple spaces, which the table heuristic then uses
+     * as cell separators.
+     *
+     * @param list<Line> $lines
+     *
+     * @return list<Line>
+     */
+    private function assembleRows(array $lines): array
+    {
+        if ($lines === []) {
+            return [];
+        }
+
+        usort($lines, static function (Line $a, Line $b): int {
+            return ($a->centerY() <=> $b->centerY()) ?: ($a->left <=> $b->left);
+        });
+
+        $rows = [];
+        /** @var list<Line> $current */
+        $current = [];
+        $anchor = null;
+
+        foreach ($lines as $line) {
+            if ($anchor === null) {
+                $current = [$line];
+                $anchor = $line;
+                continue;
+            }
+
+            $overlap = min($line->bottom(), $anchor->bottom()) - max($line->top, $anchor->top);
+            $reference = max(1.0, min($line->height, $anchor->height));
+
+            if ($overlap >= 0.5 * $reference) {
+                $current[] = $line;
+                continue;
+            }
+
+            $rows[] = $this->mergeRow($current);
+            $current = [$line];
+            $anchor = $line;
+        }
+
+        if ($current !== []) {
+            $rows[] = $this->mergeRow($current);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param list<Line> $row
+     */
+    private function mergeRow(array $row): Line
+    {
+        usort($row, static fn (Line $a, Line $b): int => $a->left <=> $b->left);
+
+        $text = '';
+        $previousRight = null;
+        $left = null;
+        $right = null;
+        $height = 0.0;
+        $size = 0.0;
+
+        foreach ($row as $line) {
+            if ($previousRight !== null) {
+                $gap = $line->left - $previousRight;
+                $spaceWidth = max(1.0, $line->size * 0.3);
+                $text .= $gap >= 1.8 * $spaceWidth ? '   ' : ' ';
+            }
+
+            $text .= $line->text;
+            $previousRight = max($previousRight ?? $line->right(), $line->right());
+            $left = $left === null ? $line->left : min($left, $line->left);
+            $right = $right === null ? $line->right() : max($right, $line->right());
+            $height = max($height, $line->height);
+            $size = max($size, $line->size);
+        }
+
+        $first = $row[0];
+        $left ??= $first->left;
+        $right ??= $first->right();
+
+        return new Line($text, $left, $first->top, $right - $left, $height ?: $first->height, $size ?: $first->size, $first->font);
+    }
+
+    /**
+     * @param list<Line> $lines
+     */
+    private function bodySize(array $lines): float
+    {
+        $histogram = [];
+
+        foreach ($lines as $line) {
+            $key = (string) round($line->size, 1);
+            $histogram[$key] = ($histogram[$key] ?? 0) + $line->length();
+        }
+
+        arsort($histogram);
+        $key = array_key_first($histogram);
+
+        return $key !== null ? max(1.0, (float) $key) : 10.0;
+    }
+
+    /**
+     * Column bands via an x-projection profile: buckets covered by a body line
+     * are "busy", wide empty runs are column gutters.
+     *
+     * @param list<Line> $lines
+     *
+     * @return list<array{left:float,right:float}>
+     */
+    private function bands(array $lines, float $pageWidth): array
+    {
+        $bucketSize = 2.0;
+        $bucketCount = (int) ceil($pageWidth / $bucketSize) + 1;
+        $busy = array_fill(0, $bucketCount, false);
+        $marked = 0;
+
+        foreach ($lines as $line) {
+            if ($line->width > self::NARROW * $pageWidth || $line->width <= 0) {
+                continue;
+            }
+
+            $from = max(0, (int) floor($line->left / $bucketSize));
+            $to = min($bucketCount - 1, (int) ceil($line->right() / $bucketSize));
+
+            for ($index = $from; $index <= $to; $index++) {
+                $busy[$index] = true;
+            }
+
+            $marked++;
+        }
+
+        if ($marked < 6) {
+            return [['left' => 0.0, 'right' => $pageWidth]];
+        }
+
+        $minGapBuckets = (int) max(4, round(($pageWidth * 0.018) / $bucketSize));
+        $edges = [0.0];
+        $runStart = null;
+
+        for ($index = 0; $index < $bucketCount; $index++) {
+            if (!$busy[$index]) {
+                $runStart ??= $index;
+                continue;
+            }
+
+            if ($runStart !== null) {
+                $length = $index - $runStart;
+
+                if ($length >= $minGapBuckets && $runStart > 2 && $index < $bucketCount - 2) {
+                    $edges[] = $runStart * $bucketSize;
+                }
+
+                $runStart = null;
+            }
+        }
+
+        if (count($edges) === 1) {
+            return [['left' => 0.0, 'right' => $pageWidth]];
+        }
+
+        $edges[] = $pageWidth;
+        $bands = [];
+
+        for ($index = 0; $index < count($edges) - 1; $index++) {
+            $bands[] = ['left' => $edges[$index], 'right' => $edges[$index + 1]];
+        }
+
+        return $bands;
+    }
+
+    /**
+     * @param list<Line>                  $lines
+     * @param list<array{left:float,right:float}> $bands
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function multiColumn(array $lines, array $bands, float $bodySize, float $pageWidth): array
+    {
+        $spanning = [];
+        /** @var array<int,list<Line>> $perBand */
+        $perBand = array_fill(0, count($bands), []);
+
+        foreach ($lines as $line) {
+            if ($line->width > self::SPANNING * $pageWidth) {
+                $spanning[] = $line;
+                continue;
+            }
+
+            $perBand[$this->bandOf($line, $bands)][] = $line;
+        }
+
+        usort($spanning, static fn (Line $a, Line $b): int => $a->top <=> $b->top);
+
+        $blocks = [];
+
+        foreach ($spanning as $divider) {
+            foreach ($perBand as $index => $bandLines) {
+                $segment = array_values(array_filter(
+                    $bandLines,
+                    static fn (Line $line): bool => $line->top < $divider->top
+                ));
+
+                if ($segment === []) {
+                    continue;
+                }
+
+                foreach ($this->classifyAll($this->groupBlocks($segment), $bodySize, $pageWidth) as $block) {
+                    $blocks[] = $block;
+                }
+
+                $perBand[$index] = array_values(array_filter(
+                    $bandLines,
+                    static fn (Line $line): bool => $line->top >= $divider->top
+                ));
+            }
+
+            $blocks[] = [
+                'type' => 'text',
+                'label' => $this->headingLabel($divider, $bodySize),
+                'level' => $this->headingLevel($divider, $bodySize),
+                'text' => $divider->text,
+            ];
+        }
+
+        foreach ($perBand as $bandLines) {
+            if ($bandLines === []) {
+                continue;
+            }
+
+            foreach ($this->classifyAll($this->groupBlocks($bandLines), $bodySize, $pageWidth) as $block) {
+                $blocks[] = $block;
+            }
+        }
+
+        return $blocks;
+    }
+
+    /**
+     * @param list<array{left:float,right:float}> $bands
+     */
+    private function bandOf(Line $line, array $bands): int
+    {
+        $best = 0;
+        $bestOverlap = -1.0;
+
+        foreach ($bands as $index => $band) {
+            $overlap = min($line->right(), $band['right']) - max($line->left, $band['left']);
+
+            if ($overlap > $bestOverlap) {
+                $bestOverlap = $overlap;
+                $best = $index;
+            }
+        }
+
+        return $best;
+    }
+
+    /**
+     * @param list<Line> $lines
+     *
+     * @return list<list<Line>>
+     */
+    private function groupBlocks(array $lines): array
+    {
+        usort($lines, static function (Line $a, Line $b): int {
+            return ($a->top <=> $b->top) ?: ($a->left <=> $b->left);
+        });
+
+        $blocks = [];
+        /** @var list<Line> $current */
+        $current = [];
+        $previous = null;
+
+        foreach ($lines as $line) {
+            if ($previous === null) {
+                $current[] = $line;
+                $previous = $line;
+                continue;
+            }
+
+            $gap = $line->top - $previous->bottom();
+            $reference = max(1.0, ($line->height + $previous->height) / 2);
+            $sizeJump = abs($line->size - $previous->size) >= 0.6;
+            $overlap = min($line->right(), $previous->right()) - max($line->left, $previous->left);
+
+            if ($gap > 1.35 * $reference || $sizeJump || $overlap <= 0) {
+                $blocks[] = $current;
+                $current = [$line];
+            } else {
+                $current[] = $line;
+            }
+
+            $previous = $line;
+        }
+
+        if ($current !== []) {
+            $blocks[] = $current;
+        }
+
+        return $blocks;
+    }
+
+    /**
+     * @param list<list<Line>> $blocks
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function classifyAll(array $blocks, float $bodySize, float $pageWidth): array
+    {
+        $out = [];
+
+        foreach ($blocks as $block) {
+            $classified = $this->classify($block, $bodySize, $pageWidth);
+
+            if ($classified !== null) {
+                $out[] = $classified;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param list<Line> $block
+     *
+     * @return array<string,mixed>|null
+     */
+    private function classify(array $block, float $bodySize, float $pageWidth): ?array
+    {
+        $block = array_values(array_filter($block, static fn (Line $line): bool => $line->text !== ''));
+
+        if ($block === []) {
+            return null;
+        }
+
+        if ($this->options->tableStructure && count($block) >= 3) {
+            $grid = $this->asTable($block, $pageWidth);
+
+            if ($grid !== null) {
+                return ['type' => 'table', 'grid' => $grid, 'captions' => []];
+            }
+        }
+
+        $text = $this->joinLines($block);
+
+        if ($text === '') {
+            return null;
+        }
+
+        $maxSize = 0.0;
+
+        foreach ($block as $line) {
+            $maxSize = max($maxSize, $line->size);
+        }
+
+        $ratio = $bodySize > 0 ? $maxSize / $bodySize : 1.0;
+
+        if ($ratio >= 1.12 && mb_strlen($text) <= 160) {
+            $level = $ratio >= 1.7 ? 1 : ($ratio >= 1.35 ? 2 : 3);
+            $label = $level === 1 && count($block) === 1 ? TextItem::LABEL_TITLE : TextItem::LABEL_SECTION;
+
+            return ['type' => 'text', 'label' => $label, 'level' => $level, 'text' => $text];
+        }
+
+        if (preg_match('/^(?:\d+\.)+\d*\s+\S/u', $text) === 1 && mb_strlen($text) <= 180) {
+            return ['type' => 'text', 'label' => TextItem::LABEL_SECTION, 'level' => 4, 'text' => $text];
+        }
+
+        if (preg_match('/^[•·▪◦\-\*]\s+/u', $text) === 1) {
+            return [
+                'type' => 'text',
+                'label' => TextItem::LABEL_LIST,
+                'text' => (string) preg_replace('/^[•·▪◦\-\*]\s+/u', '', $text),
+            ];
+        }
+
+        $family = strtolower($block[0]->font);
+
+        if (str_contains($family, 'mono') || str_contains($family, 'courier')) {
+            return ['type' => 'text', 'label' => TextItem::LABEL_CODE, 'text' => implode("\n", array_map(
+                static fn (Line $line): string => $line->text,
+                $block
+            ))];
+        }
+
+        return ['type' => 'text', 'label' => TextItem::LABEL_PARAGRAPH, 'text' => $text];
+    }
+
+    /**
+     * Table heuristic: consistent number of horizontally separated cells
+     * across at least three lines.
+     *
+     * @param list<Line> $block
+     *
+     * @return list<list<array{t:string}>>|null
+     */
+    private function asTable(array $block, float $pageWidth): ?array
+    {
+        $rows = [];
+        $counts = [];
+
+        foreach ($block as $line) {
+            $cells = preg_split('/\s{2,}/u', $line->text) ?: [];
+
+            if (count($cells) < 2) {
+                return null;
+            }
+
+            $rows[] = $cells;
+            $counts[count($cells)] = ($counts[count($cells)] ?? 0) + 1;
+        }
+
+        arsort($counts);
+        $mode = (int) array_key_first($counts);
+        $consistent = ($counts[$mode] ?? 0) / count($block);
+
+        if ($mode < 2 || $consistent < 0.6 || count($block) < 3) {
+            return null;
+        }
+
+        $grid = [];
+
+        foreach ($rows as $cells) {
+            if (count($cells) !== $mode) {
+                continue;
+            }
+
+            $grid[] = array_map(static fn (string $cell): array => ['t' => trim($cell)], $cells);
+        }
+
+        if (count($grid) < 3) {
+            return null;
+        }
+
+        // A "table" whose total width is tiny is more likely a bullet list.
+        $width = 0.0;
+
+        foreach ($block as $line) {
+            $width = max($width, $line->width);
+        }
+
+        return $width >= 0.15 * $pageWidth ? $grid : null;
+    }
+
+    /**
+     * @param list<Line> $block
+     */
+    private function joinLines(array $block): string
+    {
+        $text = '';
+
+        foreach ($block as $index => $line) {
+            $lineText = trim($line->text);
+
+            if ($lineText === '') {
+                continue;
+            }
+
+            if ($index === 0 || $text === '') {
+                $text = $lineText;
+                continue;
+            }
+
+            if (str_ends_with($text, '-') || str_ends_with($text, "\u{AD}")) {
+                $text = rtrim($text, "-\u{AD}") . $lineText;
+            } else {
+                $text .= ' ' . $lineText;
+            }
+        }
+
+        return (string) preg_replace('/\s+/u', ' ', $text);
+    }
+
+    private function headingLevel(Line $line, float $bodySize): int
+    {
+        $ratio = $bodySize > 0 ? $line->size / $bodySize : 1.0;
+
+        return $ratio >= 1.7 ? 1 : ($ratio >= 1.35 ? 2 : 3);
+    }
+
+    private function headingLabel(Line $line, float $bodySize): string
+    {
+        return $this->headingLevel($line, $bodySize) === 1
+            ? TextItem::LABEL_TITLE
+            : TextItem::LABEL_SECTION;
+    }
+}

@@ -1,0 +1,7 @@
+/vendor/
+/composer.lock
+/.phpunit.cache/
+/tests/tmp/
+/.venv/
+*.log
+.DS_Store
