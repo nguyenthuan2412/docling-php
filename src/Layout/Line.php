@@ -22,6 +22,7 @@ final class Line
         public readonly string $font = '',
         public readonly bool $spaceBefore = false,
         public readonly bool $spaceAfter = false,
+        public readonly bool $bold = false,
     ) {
     }
 

@@ -139,7 +139,7 @@ Covered by [`tests/i18n.php`](tests/i18n.php): text round-trip for 16 languages 
 ## How it works
 
 1. **Extract** — poppler (`pdftohtml -xml`) or `smalot/pdfparser` text matrices for PDF; `XMLReader` streaming for DOCX/PPTX/XLSX; DOM/XPath for HTML.
-2. **Analyse layout** ([`LayoutAnalyzer`](src/Layout/LayoutAnalyzer.php)) — column detection by x-projection, same-baseline runs merged into rows, reading order (spanning elements split the page into segments), headings by font-size ratio (or by line gaps when font metrics are unavailable), tables by cell-count consistency.
+2. **Analyse layout** ([`LayoutAnalyzer`](src/Layout/LayoutAnalyzer.php)) — column detection by x-projection, same-baseline runs merged into rows, reading order (spanning elements split the page into segments), headings by font-size ratio (or by line gaps when font metrics are unavailable), tables by cell-count consistency. Labels follow docling's conventions: section headers are `level: 1` (rendered `##`), numbered clauses and bullet glyphs become `list_item` (`1. ` / `- `), and typographic quotes are normalised to ASCII.
 3. **Emit** — `DoclingDocument` (texts / tables / pictures + body order), Markdown, or streaming JSON.
 
 No neural network runs inside PHP, so there is no cold start and memory stays flat as pages grow.

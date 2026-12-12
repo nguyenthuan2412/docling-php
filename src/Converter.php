@@ -7,7 +7,6 @@ namespace DoclingPhp;
 use DoclingPhp\Contract\DriverInterface;
 use DoclingPhp\Driver\DoclingServeDriver;
 use DoclingPhp\Driver\NativePhpDriver;
-use DoclingPhp\Driver\PythonDoclingDriver;
 use DoclingPhp\Exception\DoclingException;
 use DoclingPhp\Exception\UnsupportedFormatException;
 
@@ -64,17 +63,6 @@ final class Converter
     public function serve(string $baseUrl, ?string $apiKey = null, int $timeout = 300): self
     {
         return $this->withDriver(new DoclingServeDriver(rtrim($baseUrl, '/'), $apiKey, $timeout));
-    }
-
-    /**
-     * Use Python docling directly (opt-in) for byte-identical output.
-     */
-    public function python(?string $binary = null, int $timeout = 300): self
-    {
-        $driver = new PythonDoclingDriver($binary ?? PythonDoclingDriver::defaultBinary(), $timeout);
-        array_unshift($this->drivers, $driver);
-
-        return $this;
     }
 
     public function withOptions(ConvertOptions $options): self

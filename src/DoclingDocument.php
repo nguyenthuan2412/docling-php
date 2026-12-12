@@ -51,11 +51,6 @@ final class DoclingDocument
     /** @var array<string,mixed> */
     private array $meta = [];
 
-    /** @var array<string,mixed>|null exact docling output */
-    private ?array $rawArray = null;
-
-    private ?string $rawMarkdown = null;
-
     public function __construct(
         private string $name = 'document',
         private string $mimetype = 'application/octet-stream',
@@ -94,29 +89,6 @@ final class DoclingDocument
     public function meta(): array
     {
         return $this->meta;
-    }
-
-    /**
-     * Keep the exact JSON/markdown produced by docling itself (reference
-     * driver). When set, toArray()/markdown()/saveJson() return them verbatim.
-     *
-     * @param array<string,mixed> $array
-     */
-    public function withRaw(array $array, ?string $markdown = null): self
-    {
-        $clone = clone $this;
-        $clone->rawArray = $array;
-        $clone->rawMarkdown = $markdown;
-
-        return $clone;
-    }
-
-    /**
-     * @return array<string,mixed>|null
-     */
-    public function rawArray(): ?array
-    {
-        return $this->rawArray;
     }
 
     /**
@@ -415,15 +387,16 @@ final class DoclingDocument
 
     public function markdown(): string
     {
-        if ($this->rawMarkdown !== null) {
-            return $this->rawMarkdown;
-        }
-
+        /** @var list<array{0:string,1:bool}> rendered block + "is a list item" */
         $blocks = [];
 
         foreach ($this->body as [$collection, $index]) {
+            $isList = false;
+
             if ($collection === 'texts') {
-                $block = $this->renderText($this->texts[$index]);
+                $item = $this->texts[$index];
+                $isList = $item->label === TextItem::LABEL_LIST;
+                $block = $this->renderText($item);
             } elseif ($collection === 'tables') {
                 $block = $this->renderTable($this->tables[$index]);
             } else {
@@ -431,19 +404,29 @@ final class DoclingDocument
             }
 
             if ($block !== '') {
-                $blocks[] = $block;
+                $blocks[] = [$block, $isList];
             }
         }
 
         foreach ($this->keyValues as $item) {
-            $blocks[] = '**' . (string) ($item['key'] ?? '') . '**: ' . (string) ($item['value'] ?? '');
+            $blocks[] = ['**' . (string) ($item['key'] ?? '') . '**: ' . (string) ($item['value'] ?? ''), false];
         }
 
         foreach ($this->formItems as $item) {
-            $blocks[] = '**' . (string) ($item['name'] ?? '') . '**: ' . (string) ($item['value'] ?? '');
+            $blocks[] = ['**' . (string) ($item['name'] ?? '') . '**: ' . (string) ($item['value'] ?? ''), false];
         }
 
-        return (string) preg_replace("/\n{3,}/", "\n\n", implode("\n\n", $blocks));
+        // docling writes consecutive list items on consecutive lines; every
+        // other pair of blocks is separated by a blank line.
+        $out = '';
+        $previousList = false;
+
+        foreach ($blocks as [$block, $isList]) {
+            $out .= $out === '' ? $block : ($isList && $previousList ? "\n" : "\n\n") . $block;
+            $previousList = $isList;
+        }
+
+        return (string) preg_replace("/\n{3,}/", "\n\n", $out);
     }
 
     private function renderText(TextItem $item): string
@@ -466,7 +449,11 @@ final class DoclingDocument
                 return str_repeat('#', $level) . ' ' . $text;
 
             case TextItem::LABEL_LIST:
-                return '- ' . $text;
+                // docling's markdown export keeps an enumerated marker in the
+                // text ("1. Item") and prefixes plain bullets with "- ".
+                return preg_match('/^\d+(?:\.\d+)*[.)]?\s/u', $text) === 1
+                    ? $text
+                    : '- ' . $text;
 
             case TextItem::LABEL_CODE:
                 return "```\n" . $item->text . "\n```";
@@ -488,8 +475,8 @@ final class DoclingDocument
             return '';
         }
 
-        $width = $item->numCols();
-        $rows = [];
+        $width = max(1, $item->numCols());
+        $grid = [];
 
         foreach ($item->grid as $row) {
             $cells = [];
@@ -498,10 +485,36 @@ final class DoclingDocument
                 $cells[] = str_replace(['|', "\r", "\n"], ['\\|', ' ', ' '], trim($cell['t'] ?? ''));
             }
 
-            $rows[] = '| ' . implode(' | ', array_pad($cells, $width, '')) . ' |';
+            $grid[] = array_pad($cells, $width, '');
         }
 
-        $separator = '| ' . implode(' | ', array_fill(0, max(1, $width), '---')) . ' |';
+        // docling pads every cell up to its column width and draws the
+        // separator with one dash per character, so that every line of the
+        // table has exactly the same length.
+        $widths = array_fill(0, $width, 0);
+
+        foreach ($grid as $row) {
+            foreach ($row as $index => $cell) {
+                $widths[$index] = max($widths[$index], mb_strlen($cell));
+            }
+        }
+
+        $rows = [];
+
+        foreach ($grid as $row) {
+            $cells = [];
+
+            foreach ($row as $index => $cell) {
+                $cells[] = $cell . str_repeat(' ', $widths[$index] - mb_strlen($cell));
+            }
+
+            $rows[] = '| ' . implode(' | ', $cells) . ' |';
+        }
+
+        $separator = '|' . implode('|', array_map(
+            static fn (int $column): string => str_repeat('-', $column + 2),
+            $widths
+        )) . '|';
 
         array_splice($rows, 1, 0, [$separator]);
 
@@ -516,9 +529,9 @@ final class DoclingDocument
 
     private function renderPicture(PictureItem $item): string
     {
-        $alt = trim(implode(' ', $item->captions));
-
-        return $item->uri === '' ? '' : '![' . $alt . '](' . $item->uri . ')';
+        // docling's markdown export always writes a placeholder, whether or
+        // not the image bytes were extracted.
+        return '<!-- image -->';
     }
 
     /**
@@ -1059,10 +1072,6 @@ final class DoclingDocument
      */
     public function toArray(): array
     {
-        if ($this->rawArray !== null) {
-            return $this->rawArray;
-        }
-
         $children = [];
 
         foreach ($this->body as [$collection, $index]) {
@@ -1130,19 +1139,6 @@ final class DoclingDocument
      */
     public function saveJson(string $path): void
     {
-        if ($this->rawArray !== null) {
-            $json = json_encode(
-                $this->rawArray,
-                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
-            );
-
-            if (file_put_contents($path, $json) === false) {
-                throw new Exception\ConversionException(sprintf('Cannot open "%s" for writing.', $path));
-            }
-
-            return;
-        }
-
         $handle = fopen($path, 'wb');
 
         if ($handle === false) {

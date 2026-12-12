@@ -200,6 +200,7 @@ final class LayoutAnalyzer
         $height = 0.0;
         $size = 0.0;
         $lastLine = null;
+        $allBold = true;
 
         foreach ($row as $line) {
             if ($previousRight !== null) {
@@ -217,6 +218,7 @@ final class LayoutAnalyzer
             }
 
             $text .= $line->text;
+            $allBold = $allBold && $line->bold;
             $previousRight = max($previousRight ?? $line->right(), $line->right());
             $left = $left === null ? $line->left : min($left, $line->left);
             $right = $right === null ? $line->right() : max($right, $line->right());
@@ -238,7 +240,8 @@ final class LayoutAnalyzer
             $size ?: $first->size,
             $first->font,
             $first->spaceBefore,
-            $lastLine !== null ? $lastLine->spaceAfter : $first->spaceAfter
+            $lastLine !== null ? $lastLine->spaceAfter : $first->spaceAfter,
+            $allBold
         );
     }
 
@@ -377,10 +380,11 @@ final class LayoutAnalyzer
 
             $blocks[] = [
                 'type' => 'text',
-                'label' => $this->headingLabel($divider, $bodySize),
-                'level' => $this->headingLevel($divider, $bodySize),
+                'label' => TextItem::LABEL_SECTION,
+                'level' => 1,
                 'text' => $divider->text,
                 'bbox' => $this->bbox([$divider]),
+                'size' => $divider->size,
             ];
         }
 
@@ -450,10 +454,14 @@ final class LayoutAnalyzer
                 && (($line->size / $previous->size >= 1.3) || ($previous->size / $line->size >= 1.3));
             $overlap = min($line->right(), $previous->right()) - max($line->left, $previous->left);
 
+            // A fully bold line is a title ("Điều 3. Thời hạn hợp tác"): the
+            // bold run ends where the paragraph starts.
+            $boldChange = $line->bold !== $previous->bold;
+
             // Normal line pitch is ~0-1pt extra; a paragraph gap is ~0.8x the
             // line height (measured 18-19pt for 22pt lines). 1.35x was too
             // high and merged separate paragraphs.
-            if ($gap > 0.65 * $reference || $sizeJump || $overlap <= 0) {
+            if ($gap > 0.65 * $reference || $sizeJump || $overlap <= 0 || $boldChange) {
                 $blocks[] = $current;
                 $current = [$line];
             } else {
@@ -536,6 +544,23 @@ final class LayoutAnalyzer
             $maxSize = max($maxSize, $line->size);
         }
 
+        $size = $block[0]->size;
+
+        // Lists come before headings: docling labels numbered clauses
+        // ("1.", "1.2.", "a)") and bulleted lines as list_item, and a bare
+        // marker such as "1." must never be promoted to a heading.
+        $listItem = $this->asListItem($text);
+
+        if ($listItem !== null) {
+            return [
+                'type' => 'text',
+                'label' => TextItem::LABEL_LIST,
+                'text' => $listItem,
+                'bbox' => $this->bbox($block),
+                'size' => $size,
+            ];
+        }
+
         $ratio = $bodySize > 0 ? $maxSize / $bodySize : 1.0;
 
         $length = mb_strlen($text);
@@ -543,23 +568,20 @@ final class LayoutAnalyzer
 
         // A heading starts uppercase/digit. Long, slightly-larger lines that
         // start lowercase are paragraph continuations, not headings.
-        if ($ratio >= 1.12 && $length <= 160 && $startsUpper && ($ratio >= 1.35 || $length <= 90)) {
-            $level = $ratio >= 1.7 ? 1 : ($ratio >= 1.35 ? 2 : 3);
-            $label = $level === 1 && count($block) === 1 ? TextItem::LABEL_TITLE : TextItem::LABEL_SECTION;
+        // docling reports every section header at level 1, which its markdown
+        // export writes as "## " - so we do the same instead of guessing
+        // h1..h6 from the font ratio.
+        $bigger = $ratio >= 1.12 && $length <= 160 && $startsUpper && ($ratio >= 1.35 || $length <= 90);
+        $boldTitle = $block[0]->bold && $length <= 120 && $startsUpper;
 
-            return ['type' => 'text', 'label' => $label, 'level' => $level, 'text' => $text, 'bbox' => $this->bbox($block)];
-        }
-
-        if (preg_match('/^(?:\d+\.)+\d*\s+\S/u', $text) === 1 && mb_strlen($text) <= 180) {
-            return ['type' => 'text', 'label' => TextItem::LABEL_SECTION, 'level' => 4, 'text' => $text, 'bbox' => $this->bbox($block)];
-        }
-
-        if (preg_match('/^[•·▪◦\-\*]\s+/u', $text) === 1) {
+        if ($bigger || $boldTitle || $this->looksUppercaseHeading($text)) {
             return [
                 'type' => 'text',
-                'label' => TextItem::LABEL_LIST,
-                'text' => (string) preg_replace('/^[•·▪◦\-\*]\s+/u', '', $text),
+                'label' => TextItem::LABEL_SECTION,
+                'level' => 1,
+                'text' => $text,
                 'bbox' => $this->bbox($block),
+                'size' => $size,
             ];
         }
 
@@ -569,10 +591,66 @@ final class LayoutAnalyzer
             return ['type' => 'text', 'label' => TextItem::LABEL_CODE, 'text' => implode("\n", array_map(
                 static fn (Line $line): string => $line->text,
                 $block
-            )), 'bbox' => $this->bbox($block)];
+            )), 'bbox' => $this->bbox($block), 'size' => $size];
         }
 
-        return ['type' => 'text', 'label' => TextItem::LABEL_PARAGRAPH, 'text' => $text, 'bbox' => $this->bbox($block)];
+        return [
+            'type' => 'text',
+            'label' => TextItem::LABEL_PARAGRAPH,
+            'text' => $text,
+            'bbox' => $this->bbox($block),
+            'size' => $size,
+        ];
+    }
+
+    /**
+     * Recognise a list item the way docling's layout model does: a bullet
+     * glyph or an enumerator at the start of the paragraph. Bullets are
+     * stripped (docling writes "- text"), enumerators are kept in the text
+     * (docling writes "1. text" for enumerated items).
+     */
+    private function asListItem(string $text): ?string
+    {
+        if (preg_match('/^[•·▪◦⁃∙‣]\s*/u', $text) === 1) {
+            $stripped = trim((string) preg_replace('/^[•·▪◦⁃∙‣]\s*/u', '', $text));
+
+            return $stripped === '' ? null : $stripped;
+        }
+
+        if (preg_match('/^[-–—]\s+\S/u', $text) === 1) {
+            $stripped = trim((string) preg_replace('/^[-–—]\s+/u', '', $text));
+
+            return $stripped === '' ? null : $stripped;
+        }
+
+        // "1.", "1.2.", "1.2)", "a)", "đ." - a number alone ("20 MẪU ...")
+        // is a heading, not an enumerator.
+        if (preg_match('/^(?:\d+(?:\.\d+)+[.)]?|\d+[.)]|[a-zA-Zđ][.)])\s+\S/u', $text) === 1) {
+            return $text;
+        }
+
+        return null;
+    }
+
+    /**
+     * Uppercase short lines are section headers in docling's model even at
+     * body size: form labels ("BÊN A :"), party names, contract clause titles.
+     */
+    private function looksUppercaseHeading(string $text): bool
+    {
+        if (mb_strlen($text) > 90) {
+            return false;
+        }
+
+        $letters = (string) preg_replace('/[^\p{L}]/u', '', $text);
+        $upper = (string) preg_replace('/[^\p{Lu}]/u', '', $text);
+
+        if ($letters === '' || mb_strlen($upper) / mb_strlen($letters) < 0.8) {
+            return false;
+        }
+
+        return preg_match('/[.:;!?…,]$/u', $text) !== 1
+            || preg_match('/:$/u', $text) === 1;
     }
 
     /**
@@ -619,19 +697,74 @@ final class LayoutAnalyzer
     private function mergeContinuations(array $blocks): array
     {
         $out = [];
+        $pendingMarker = null;
 
         foreach ($blocks as $block) {
             if (($block['type'] ?? '') !== 'text') {
+                if ($pendingMarker !== null) {
+                    $out[] = [
+                        'type' => 'text',
+                        'label' => TextItem::LABEL_LIST,
+                        'text' => $pendingMarker,
+                        'bbox' => $block['bbox'] ?? [],
+                    ];
+                    $pendingMarker = null;
+                }
+
                 $out[] = $block;
                 continue;
             }
 
             $label = (string) ($block['label'] ?? TextItem::LABEL_PARAGRAPH);
             $text = trim((string) ($block['text'] ?? ''));
+
+            // A bare enumerator ("1.") that the PDF puts on its own line
+            // belongs to the next line: docling's list item carries the marker
+            // with its text ("1. Luật sư ...").
+            if ($text !== '' && preg_match('/^(?:\d+(?:\.\d+)*[.)]?|[a-zA-Zđ][.)])$/u', $text) === 1) {
+                $pendingMarker = $text;
+
+                continue;
+            }
+
+            if ($pendingMarker !== null && $text !== '') {
+                $text = $pendingMarker . ' ' . $text;
+                $label = TextItem::LABEL_LIST;
+                $pendingMarker = null;
+            }
+
+            // A long heading that the PDF splits over two lines (the second
+            // half often loses the bold run) stays one header, as docling's
+            // layout model yields a single box for it.
+            if ($out !== [] && $text !== '') {
+                $last = count($out) - 1;
+                $previous = $out[$last];
+                $previousLabel = (string) ($previous['label'] ?? '');
+                $previousText = rtrim((string) ($previous['text'] ?? ''));
+
+                if (($previous['type'] ?? '') === 'text'
+                    && $previousLabel === TextItem::LABEL_SECTION
+                    && ($label === TextItem::LABEL_SECTION || $this->looksUppercaseHeading($text))
+                    && $previousText !== ''
+                    && preg_match('/[.:;!?…]$/u', $previousText) !== 1
+                    && preg_match('/[.:;!?…]$/u', $text) !== 1
+                    && mb_strlen($previousText) + mb_strlen($text) <= 220
+                    && (
+                        abs((float) ($previous['size'] ?? 0) - (float) ($block['size'] ?? -1)) < 0.75
+                        || ($this->looksUppercaseHeading($previousText) && $this->looksUppercaseHeading($text))
+                    )
+                ) {
+                    $out[$last]['text'] = $previousText . ' ' . $text;
+
+                    continue;
+                }
+            }
+
             $continuable = in_array($label, [
                 TextItem::LABEL_PARAGRAPH,
                 TextItem::LABEL_SECTION,
                 TextItem::LABEL_TITLE,
+                TextItem::LABEL_LIST,
             ], true);
             $looksContinued = preg_match('/^[\p{Ll}\)\]\(,;:]/u', $text) === 1
                 || preg_match('/[;:]/u', $text) === 1;
@@ -640,9 +773,10 @@ final class LayoutAnalyzer
                 $last = count($out) - 1;
                 $previous = $out[$last];
                 $previousText = rtrim((string) ($previous['text'] ?? ''));
+                $previousLabel = (string) ($previous['label'] ?? '');
 
                 if (($previous['type'] ?? '') === 'text'
-                    && ($previous['label'] ?? '') === TextItem::LABEL_PARAGRAPH
+                    && in_array($previousLabel, [TextItem::LABEL_PARAGRAPH, TextItem::LABEL_LIST], true)
                     && preg_match('/[.!?…:;]$/u', $previousText) !== 1
                 ) {
                     $out[$last]['text'] = $previousText
@@ -664,6 +798,15 @@ final class LayoutAnalyzer
             }
 
             $out[] = $block;
+        }
+
+        if ($pendingMarker !== null) {
+            $out[] = [
+                'type' => 'text',
+                'label' => TextItem::LABEL_LIST,
+                'text' => $pendingMarker,
+                'bbox' => [],
+            ];
         }
 
         return $out;
@@ -768,7 +911,7 @@ final class LayoutAnalyzer
         $text = '';
 
         foreach ($block as $index => $line) {
-            $lineText = trim($line->text);
+            $lineText = self::normalizeGlyphs(trim($line->text));
 
             if ($lineText === '') {
                 continue;
@@ -803,17 +946,20 @@ final class LayoutAnalyzer
         return (string) preg_replace('/\s+/u', ' ', $text);
     }
 
-    private function headingLevel(Line $line, float $bodySize): int
+    /**
+     * docling's PDF backend normalises typographic quotes to ASCII; do the
+     * same so markdown, JSON and plain text agree with the reference output.
+     */
+    private static function normalizeGlyphs(string $text): string
     {
-        $ratio = $bodySize > 0 ? $line->size / $bodySize : 1.0;
-
-        return $ratio >= 1.7 ? 1 : ($ratio >= 1.35 ? 2 : 3);
+        return strtr($text, [
+            "\u{201C}" => '"',
+            "\u{201D}" => '"',
+            "\u{201E}" => '"',
+            "\u{2018}" => "'",
+            "\u{2019}" => "'",
+            "\u{201B}" => "'",
+        ]);
     }
 
-    private function headingLabel(Line $line, float $bodySize): string
-    {
-        return $this->headingLevel($line, $bodySize) === 1
-            ? TextItem::LABEL_TITLE
-            : TextItem::LABEL_SECTION;
-    }
 }

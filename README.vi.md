@@ -139,7 +139,7 @@ Dữ liệu ngôn ngữ do tesseract cung cấp: `php vendor/bin/docling setup -
 ## Cách hoạt động
 
 1. **Trích xuất** — poppler (`pdftohtml -xml`) hoặc text matrix của `smalot/pdfparser` cho PDF; `XMLReader` streaming cho DOCX/PPTX/XLSX; DOM/XPath cho HTML.
-2. **Phân tích layout** ([`LayoutAnalyzer`](src/Layout/LayoutAnalyzer.php)) — dò cột bằng projection trục x, ghép các run cùng baseline thành dòng, sắp thứ tự đọc (phần tử spanning chia trang thành đoạn), nhận heading theo tỉ lệ font size (hoặc theo khoảng cách dòng khi không có font metric), nhận bảng theo độ ổn định số cell.
+2. **Phân tích layout** ([`LayoutAnalyzer`](src/Layout/LayoutAnalyzer.php)) — dò cột bằng projection trục x, ghép các run cùng baseline thành dòng, sắp thứ tự đọc (phần tử spanning chia trang thành đoạn), nhận heading theo tỉ lệ font size (hoặc theo khoảng cách dòng khi không có font metric), nhận bảng theo độ ổn định số cell. Nhãn theo đúng quy ước docling: section header `level: 1` (xuất ra `##`), điều khoản đánh số và bullet thành `list_item` (`1. ` / `- `), ngoặc kép typographic chuẩn hoá về ASCII.
 3. **Xuất** — `DoclingDocument` (texts / tables / pictures + thứ tự body), Markdown, hoặc JSON streaming.
 
 Không có mạng neural nào chạy trong tiến trình PHP, nên không có cold start và RAM không phình theo số trang.

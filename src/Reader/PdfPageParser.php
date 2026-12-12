@@ -30,14 +30,20 @@ final class PdfPageParser
         }
 
         $page = null;
-        /** @var array{text:string,left:float,top:float,width:float,height:float,font:string}|null $buffer */
+        /** @var array{text:string,left:float,top:float,width:float,height:float,font:string,bold:bool,plain:bool}|null $buffer */
         $buffer = null;
         $counter = 0;
+        $bold = false;
 
         while ($reader->read()) {
             $type = $reader->nodeType;
 
             if ($type === XMLReader::ELEMENT) {
+                if ($reader->localName === 'b' || $reader->localName === 'strong') {
+                    $bold = !$reader->isEmptyElement;
+                    continue;
+                }
+
                 switch ($reader->localName) {
                     case 'page':
                         $counter++;
@@ -69,6 +75,8 @@ final class PdfPageParser
                             'width' => (float) ($reader->getAttribute('width') ?? 0.0),
                             'height' => (float) ($reader->getAttribute('height') ?? 0.0),
                             'font' => (string) ($reader->getAttribute('font') ?? ''),
+                            'bold' => false,
+                            'plain' => false,
                         ];
                         break;
                 }
@@ -79,12 +87,23 @@ final class PdfPageParser
             if ($type === XMLReader::TEXT || $type === XMLReader::CDATA) {
                 if ($buffer !== null) {
                     $buffer['text'] .= $reader->value;
+
+                    if ($bold) {
+                        $buffer['bold'] = true;
+                    } else {
+                        $buffer['plain'] = true;
+                    }
                 }
 
                 continue;
             }
 
             if ($type !== XMLReader::END_ELEMENT) {
+                continue;
+            }
+
+            if ($reader->localName === 'b' || $reader->localName === 'strong') {
+                $bold = false;
                 continue;
             }
 
@@ -107,7 +126,8 @@ final class PdfPageParser
                         $size > 0 ? $size : 10.0,
                         $font['family'] ?? '',
                         $spaceBefore,
-                        $spaceAfter
+                        $spaceAfter,
+                        $buffer['bold'] && !$buffer['plain']
                     );
                 }
 

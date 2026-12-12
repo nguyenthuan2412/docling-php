@@ -269,7 +269,23 @@ check(str_contains($md, '- item one'), 'md: list item');
 check(str_contains($md, '```'), 'md: code fence');
 check(str_contains($md, '$$'), 'md: formula fence');
 check(str_contains($md, '| a | b |'), 'md: table header row');
-check(str_contains($md, '![A cat](img.png)'), 'md: image');
+check(str_contains($md, '<!-- image -->'), 'md: image placeholder like docling');
+
+$paddedTable = new DoclingDocument('padded');
+$paddedTable->addTable([[['t' => 'a'], ['t' => 'longer']], [['t' => 'xx'], ['t' => 'y']]]);
+$paddedLines = explode("\n", $paddedTable->markdown());
+check(mb_strlen($paddedLines[0]) === mb_strlen($paddedLines[1]), 'md: table rows padded to equal width');
+check(preg_match('/^\|[-|]+\|$/', $paddedLines[1]) === 1, 'md: table separator uses docling dashes');
+
+$listRun = new DoclingDocument('list-run');
+$listRun->addText('one', TextItem::LABEL_LIST);
+$listRun->addText('two', TextItem::LABEL_LIST);
+check($listRun->markdown() === "- one\n- two", 'md: consecutive list items stay on consecutive lines');
+
+$numberedRun = new DoclingDocument('numbered');
+$numberedRun->addText('1. first', TextItem::LABEL_LIST);
+$numberedRun->addText('2. second', TextItem::LABEL_LIST);
+check($numberedRun->markdown() === "1. first\n2. second", 'md: enumerated list keeps its marker');
 
 $plain = $doc->plainText();
 check(str_contains($plain, 'The Title'), 'txt: contains title');
@@ -481,6 +497,25 @@ $spaced = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
     new Line('kiện', 60, 20, 20, 12, 10, 'B', false, false),
 ], 612.0);
 check(str_contains($spaced[0]['text'] ?? '', 'sự kiện'), 'layout: real space preserved');
+
+// A fully bold line is a title ("Điều 3. Thời hạn hợp tác"); the paragraph
+// that follows is its own block.
+$boldTitle = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
+    new Line('Điều 3. Thời hạn', 50, 20, 200, 12, 10, 'A', false, false, true),
+    new Line('Thời hạn hợp tác dự kiến là 2 năm.', 50, 38, 400, 12, 10, 'B'),
+], 612.0);
+check(($boldTitle[0]['label'] ?? '') === TextItem::LABEL_SECTION, 'layout: bold line -> section header');
+check(count($boldTitle) === 2, 'layout: bold title split from body');
+
+// Numbered clauses and bullet glyphs are list items, never headings.
+$clauses = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
+    new Line('1. Bên A thanh toán trong 30 ngày.', 50, 20, 400, 12, 10),
+    new Line('- Tiền mặt hoặc chuyển khoản.', 50, 60, 400, 12, 10),
+], 612.0);
+check(($clauses[0]['label'] ?? '') === TextItem::LABEL_LIST, 'layout: numbered clause -> list item');
+check(($clauses[0]['text'] ?? '') === '1. Bên A thanh toán trong 30 ngày.', 'layout: numbering kept in text');
+check(($clauses[1]['label'] ?? '') === TextItem::LABEL_LIST, 'layout: bullet glyph -> list item');
+check(($clauses[1]['text'] ?? '') === 'Tiền mặt hoặc chuyển khoản.', 'layout: bullet glyph stripped');
 
 $tocLines = [];
 
@@ -1104,7 +1139,7 @@ check($restoredBlank->isEmpty(), 'edge: fromArray([]) empty');
 
 $noUri = new DoclingDocument('no-uri');
 $noUri->addPicture('', []);
-check($noUri->markdown() === '', 'edge: picture without uri renders nothing');
+check(str_contains($noUri->markdown(), '<!-- image -->'), 'edge: picture placeholder like docling');
 check(!str_contains($noUri->toHtml(), '<img'), 'edge: picture without uri no img');
 
 $emptyTable = new TableItem('#/tables/0', []);
@@ -1259,20 +1294,6 @@ file_put_contents($rtfUnicode, "{\\rtf1\\ansi Unicode euro \\u8364? and e-acute 
 $rtfUnicodeMarkdown = Converter::make($options)->convert($rtfUnicode)->markdown();
 check(str_contains($rtfUnicodeMarkdown, '€'), 'edge: rtf \\u code point');
 check(str_contains($rtfUnicodeMarkdown, 'é'), 'edge: rtf codepage escape');
-
-// ---------------------------------------------------------------------------
-$pythonBinary = dirname(__DIR__) . '/.venv/bin/python';
-
-if (is_file($pythonBinary) && is_file($tmp . '/in.docx')) {
-    try {
-        $pythonDoc = (new \DoclingPhp\Converter())->python($pythonBinary)->convert($tmp . '/in.docx');
-        check(!$pythonDoc->isEmpty(), 'python driver: content');
-        check(str_contains($pythonDoc->markdown(), 'Docx Title'), 'python driver: docling markdown');
-        check(($pythonDoc->toArray()['schema_name'] ?? '') === 'DoclingDocument', 'python driver: raw docling JSON');
-    } catch (\Throwable $exception) {
-        echo '  (skip python driver: ' . $exception->getMessage() . ")\n";
-    }
-}
 
 echo "\n" . str_repeat('-', 78) . "\n";
 printf("%d checks, %d failure(s)\n", $checks, $failures);

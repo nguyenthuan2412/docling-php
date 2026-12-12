@@ -46,8 +46,8 @@ Markdown stripped of syntax and whitespace - if these diverge, the speed compari
 | complex-tables.pdf | 1,066 | 1,066 | 0.00% | identical |
 | complex-40p.pdf | 126,485 | 125,710 | 0.61% | differs |
 
-Table-cell spot check (`Widget-` / `Backordered` / `In stock` counts): 
-Widget- 44 vs 44 · Backordered 14 vs 14 · In stock 30 vs 30. The raw markdown is longer on the docling side only because its table exporter pads cells to align columns.
+Table-cell spot check (`Widget-` / `Backordered` / `In stock` counts):
+Widget- 44 vs 44 · Backordered 14 vs 14 · In stock 30 vs 30. Both sides now pad table cells to the column width and draw the separator with one dash per character, so table blocks have identical line lengths.
 
 ## Output structure
 

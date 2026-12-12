@@ -293,7 +293,7 @@ foreach ($inputs as $format => $file) {
         check($tables === 1, 'docx: expected exactly one table');
         check(isset($document->texts()[1]) && $document->texts()[1]->level === 1, 'docx: Heading1 -> level 1');
         check(in_array('title', array_map(static fn ($i) => $i->label, $document->texts()), true), 'docx: title label');
-        check(str_contains($document->markdown(), '| Nam |'), 'docx: markdown table header');
+        check(str_contains($document->markdown(), '| Nam'), 'docx: markdown table header');
     }
 
     if ($format === 'pdf') {
