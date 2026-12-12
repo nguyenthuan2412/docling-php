@@ -6,32 +6,27 @@
 
 **English** · [Tiếng Việt](README.vi.md)
 
-Docling-compatible document conversion for PHP: one `composer require`, no Python, no model download.
+Docling-compatible document conversion for PHP: no Python, no model download.
 
 Reads PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS, images and DoclingDocument JSON, and emits the same `DoclingDocument` structure docling produces — so RAG/LLM code can switch between the two without changes.
 
 ---
 
-## 1. Install
+## Install
 
 ```bash
-composer require nguyenthuan2412/docling-php
+composer require nguyenthuan2412/docling-php && php vendor/bin/docling setup --yes
 ```
 
-That single command is enough for **PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS and Docling JSON**. Composer pulls `smalot/pdfparser` automatically, so no poppler, no Python, no model. It also refuses to install when a required PHP extension is missing — see [Requirements](#4-requirements).
-
-## 2. Install the optional tools (one command)
-
-Only needed for **image OCR, scanned PDFs, legacy `.doc`, audio**, or the highest-fidelity PDF layout (poppler provides font metrics, which give headings their levels).
+The first command installs the library — enough on its own for **PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS and Docling JSON**. The second installs the remaining optional tools for your OS (poppler, tesseract, antiword), which you want for **image OCR, scanned PDFs, legacy `.doc`, and the most accurate PDF layout**.
 
 ```bash
-php vendor/bin/docling doctor           # what is missing on this machine
-php vendor/bin/docling setup            # print the exact install command for your OS
-php vendor/bin/docling setup --yes      # run it
+php vendor/bin/docling setup            # dry run: what is missing + the exact command for this OS
 php vendor/bin/docling setup --only=ocr --yes
+php vendor/bin/docling doctor           # verify
 ```
 
-`setup` understands **macOS (Homebrew)** and **Linux (apt, dnf, pacman, apk, zypper)**; on Windows it tries `choco` / `scoop`. If nothing is detected it prints copy-paste instructions per distro.
+`setup` understands **macOS (Homebrew)** and **Linux (apt, dnf, pacman, apk, zypper)**; on Windows it tries `choco` / `scoop`, and prints copy-paste instructions when nothing is detected.
 
 | Platform | Command it runs |
 |---|---|
@@ -42,9 +37,9 @@ php vendor/bin/docling setup --only=ocr --yes
 | Alpine | `apk add --no-cache poppler-utils tesseract-ocr antiword` |
 | openSUSE | `zypper install -y poppler-tools tesseract-ocr antiword` |
 
-> **Why isn't this part of `composer require`?** Composer only executes `scripts` declared by the *root* project — scripts inside a dependency are ignored on purpose. Automating it requires a composer-plugin, which Composer 2 only loads after the project opts in with `allow-plugins`. That is why it is a separate command instead of a promise that silently fails.
+> **Why isn't it one single command?** Composer only executes `scripts` declared by the *root* project — scripts inside a dependency are ignored on purpose. Wiring it into `composer require` requires a composer-plugin, which Composer 2 only loads after the project opts in with `allow-plugins`. Two chained commands is the honest version of "one command".
 
-## 3. Quick start
+## Quick start
 
 ```php
 use DoclingPhp\Converter;
@@ -69,7 +64,7 @@ $options = ConvertOptions::make()
 $document = Converter::make($options)->convert('document.pdf');
 ```
 
-## 4. Requirements
+## Requirements
 
 **Required** — declared in `composer.json`, so a bare `composer require` fails immediately and names what is missing:
 
@@ -82,7 +77,7 @@ $document = Converter::make($options)->convert('document.pdf');
 | `ext-dom` | HTML |
 | `smalot/pdfparser` | PDF (installed by composer) |
 
-**Optional** — installed by `docling setup`, only for the formats that need native tools:
+**Optional** — installed by `docling setup`, only for formats that need native tools:
 
 | Optional | Enables |
 |---|---|
@@ -93,7 +88,7 @@ $document = Converter::make($options)->convert('document.pdf');
 | `ext-swoole` / `ext-pcntl` | parallel page processing (coroutines / forks) |
 | docling-serve | full ML feature set (layout model, TableFormer, formulas, picture classification) and GPU |
 
-## 5. What works, per format
+## What works, per format
 
 | Format | Extensions | Needs | Notes |
 |---|---|---|---|
@@ -112,9 +107,9 @@ $document = Converter::make($options)->convert('document.pdf');
 | Audio | `.wav`, `.mp3`, `.m4a`, `.flac`, `.ogg` | `whisper.cpp` or docling-serve | transcript |
 | Docling JSON | `.json` | nothing | imports an existing DoclingDocument |
 
-A clean `php:8.3-cli` container (no poppler, no tesseract) converts **19 of 25 fixtures**, including a 500-page PDF in 672 ms; the 6 remaining are OCR-only and say exactly which tool to install.
+A clean `php:8.3-cli` container (no poppler, no tesseract) converts **19 of 25 fixtures**, including a 500-page PDF in 672 ms; the rest are OCR-only and say exactly which tool to install.
 
-## 6. How it works
+## How it works
 
 1. **Extract** — poppler (`pdftohtml -xml`) or `smalot/pdfparser` text matrices for PDF; `XMLReader` streaming for DOCX/PPTX/XLSX; DOM/XPath for HTML.
 2. **Analyse layout** ([`LayoutAnalyzer`](src/Layout/LayoutAnalyzer.php)) — column detection by x-projection, same-baseline runs merged into rows, reading order (spanning elements split the page into segments), headings by font-size ratio (or by line gaps when font metrics are unavailable), tables by cell-count consistency.
@@ -122,7 +117,7 @@ A clean `php:8.3-cli` container (no poppler, no tesseract) converts **19 of 25 f
 
 No neural network runs inside PHP, so there is no cold start and memory stays flat as pages grow.
 
-## 7. Performance (measured, reproducible)
+## Performance (measured, reproducible)
 
 Against **docling 2.158.0 + torch 2.15.0** (Python 3.12.16) on the same machine and the same PDFs, models warm on both sides, peak RSS from `getrusage(ru_maxrss)`:
 
@@ -144,7 +139,7 @@ php tests/compare.php      # writes COMPARISON.md with your machine's numbers
 
 Full method and caveats: [`COMPARISON.md`](COMPARISON.md) · [`BENCHMARK.md`](BENCHMARK.md).
 
-## 8. Configuration
+## Configuration
 
 ```php
 ConvertOptions::make()
@@ -166,7 +161,7 @@ Force the composer-only PDF backend: `DOCLING_PDF_BACKEND=pure`.
 
 **GPU:** PHP has no CUDA bindings, so GPU means routing ML work to a GPU-hosted docling-serve (`docling-serve run --device cuda`, then `Converter::make()->serve('http://gpu-box:5001')`). The native driver is CPU by design — it is ~0.3 ms/page.
 
-## 9. CLI
+## CLI
 
 ```bash
 php vendor/bin/docling doctor                 # environment report
@@ -177,7 +172,7 @@ php vendor/bin/docling bench big.pdf -n 5
 php vendor/bin/docling setup --yes
 ```
 
-## 10. Output
+## Output
 
 ```json
 {
@@ -196,7 +191,7 @@ php vendor/bin/docling setup --yes
 
 Helpers: `markdown()`, `plainText()`, `pageCount()`, `tables()[n]->toRecords()`, `saveJson()` (streaming), `saveMarkdown()`, `DoclingDocument::fromArray()`.
 
-## 11. Limitations
+## Limitations
 
 - **Heading levels on the pure-PHP PDF path** — `smalot/pdfparser` exposes text matrices but not font metrics, so headings are detected by line spacing instead of size. Install poppler for reliable `#`/`##` levels.
 - **Tables without ruling lines, merged cells, nested tables** — the geometric heuristic can merge or split columns; route these through `layout=ml`.
@@ -204,7 +199,7 @@ Helpers: `markdown()`, `plainText()`, `pageCount()`, `tables()[n]->toRecords()`,
 - **Picture classification, formulas, code enrichment** — ML only, via docling-serve.
 - **Audio and legacy `.doc`** need `whisper.cpp` / `antiword`.
 
-## 12. Testing & CI
+## Testing & CI
 
 ```bash
 php tests/smoke.php                                     # 9 formats, self-generated fixtures, offline
@@ -217,11 +212,11 @@ docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm 
 
 | Job | What it proves |
 |---|---|
-| `composer require (no system tools)` | attacker-free runner: asserts **no** `pdftohtml`/`pdftotext`/`tesseract`/`antiword`; installs into an empty project and converts 12 fixtures (0 failures); also asserts composer **refuses** to install without `ext-zip` |
+| `composer require (no system tools)` | asserts the runner has **no** `pdftohtml`/`pdftotext`/`tesseract`/`antiword`; installs into an empty project and converts 12 fixtures (0 failures); also asserts composer **refuses** to install without `ext-zip` |
 | `PHP 8.2 / 8.3 / 8.4` | `composer validate --strict`, 9-format smoke, hard fixtures, pure-PHP PDF backend, `doctor` |
 | `docker clean room (php:8.3-cli)` | builds the clean-room image and converts 25 fixtures with no poppler/tesseract: 19 ok, 3 skipped (OCR), 0 failures |
 
-## 13. Development
+## Development
 
 ```bash
 composer install
@@ -231,7 +226,7 @@ php bin/docling doctor
 
 Structure: [`src/Reader`](src/Reader) format readers · [`src/Layout`](src/Layout) geometric layout · [`src/Driver`](src/Driver) native + docling-serve · [`src/Support`](src/Support) process/parallel/zip/env helpers · [`src/DoclingDocument.php`](src/DoclingDocument.php) data model.
 
-## 14. Pre-release builds
+## Pre-release builds
 
 The package is not on Packagist yet, so composer cannot resolve it by name. Point composer at this repository once, then require it:
 

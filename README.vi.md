@@ -6,32 +6,27 @@
 
 [English](README.md) · **Tiếng Việt**
 
-Thư viện chuyển đổi tài liệu cho PHP, tương thích [Docling](https://github.com/docling-project/docling): một lệnh `composer require`, không cần Python, không tải model.
+Thư viện chuyển đổi tài liệu cho PHP, tương thích [Docling](https://github.com/docling-project/docling): không cần Python, không tải model.
 
 Đọc PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS, ảnh và DoclingDocument JSON; xuất ra đúng cấu trúc `DoclingDocument` như Docling — nên code RAG/LLM phía sau dùng được cho cả hai mà không phải sửa.
 
 ---
 
-## 1. Cài đặt
+## Cài đặt
 
 ```bash
-composer require nguyenthuan2412/docling-php
+composer require nguyenthuan2412/docling-php && php vendor/bin/docling setup --yes
 ```
 
-Chỉ lệnh này là đủ cho **PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS và Docling JSON**. Composer tự cài `smalot/pdfparser`, nên không cần poppler, không cần Python, không cần model. Nếu thiếu extension PHP bắt buộc, composer sẽ dừng ngay và nêu tên — xem [Yêu cầu](#4-yêu-cầu).
-
-## 2. Cài các công cụ tuỳ chọn (một lệnh)
-
-Chỉ cần khi bạn muốn **OCR ảnh, PDF scan, `.doc` đời cũ, audio**, hoặc layout PDF chính xác nhất (poppler cho font size, từ đó heading có cấp `#`/`##`).
+Lệnh đầu cài thư viện — riêng nó đã đủ cho **PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS và Docling JSON** (composer tự cài `smalot/pdfparser`, không cần poppler). Lệnh sau cài các công cụ tuỳ chọn còn thiếu cho OS của bạn (poppler, tesseract, antiword), cần khi bạn muốn **OCR ảnh, PDF scan, `.doc` đời cũ, hoặc layout PDF chính xác nhất**.
 
 ```bash
-php vendor/bin/docling doctor           # máy đang thiếu gì
-php vendor/bin/docling setup            # in ra lệnh cài đúng cho OS của bạn
-php vendor/bin/docling setup --yes      # thực thi
+php vendor/bin/docling setup            # chạy thử: thiếu gì + lệnh cài chính xác cho OS
 php vendor/bin/docling setup --only=ocr --yes
+php vendor/bin/docling doctor           # kiểm tra lại
 ```
 
-`setup` hiểu **macOS (Homebrew)** và **Linux (apt, dnf, pacman, apk, zypper)**; Windows thử `choco` / `scoop`. Không tìm thấy trình quản lý gói thì in câu lệnh copy-paste cho từng distro.
+`setup` hiểu **macOS (Homebrew)** và **Linux (apt, dnf, pacman, apk, zypper)**; Windows thử `choco` / `scoop`; không tìm thấy trình quản lý gói thì in câu lệnh copy-paste cho từng distro.
 
 | Hệ | Lệnh được chạy |
 |---|---|
@@ -42,9 +37,9 @@ php vendor/bin/docling setup --only=ocr --yes
 | Alpine | `apk add --no-cache poppler-utils tesseract-ocr antiword` |
 | openSUSE | `zypper install -y poppler-tools tesseract-ocr antiword` |
 
-> **Sao không gộp vào `composer require`?** Composer chỉ chạy `scripts` khai báo ở project gốc — script trong package dependency bị bỏ qua (cố ý, vì bảo mật). Muốn tự động phải là **composer-plugin**, mà Composer 2 chỉ nạp khi project bật `allow-plugins`. Vì vậy đây là một lệnh riêng, thay vì hứa hẹn rồi thất bại âm thầm.
+> **Sao không gộp thành đúng một lệnh?** Composer chỉ chạy `scripts` khai báo ở project gốc — script trong package dependency bị bỏ qua (cố ý, vì bảo mật). Gộp vào `composer require` bắt buộc phải là **composer-plugin**, mà Composer 2 chỉ nạp khi project bật `allow-plugins`. Hai lệnh nối tiếp là phiên bản trung thực của "một lệnh".
 
-## 3. Bắt đầu nhanh
+## Bắt đầu nhanh
 
 ```php
 use DoclingPhp\Converter;
@@ -69,9 +64,9 @@ $options = ConvertOptions::make()
 $document = Converter::make($options)->convert('tai-lieu.pdf');
 ```
 
-## 4. Yêu cầu
+## Yêu cầu
 
-**Bắt buộc** — khai báo trong `composer.json`, composer sẽ dừng ngay khi thiếu và nêu rõ tên:
+**Bắt buộc** — khai báo trong `composer.json`, composer dừng ngay khi thiếu và nêu rõ tên:
 
 | Thành phần | Dùng cho |
 |---|---|
@@ -93,7 +88,7 @@ $document = Converter::make($options)->convert('tai-lieu.pdf');
 | `ext-swoole` / `ext-pcntl` | xử lý song song theo trang (coroutine / fork) |
 | docling-serve | đầy đủ ML (layout model, TableFormer, formula, picture classification) và GPU |
 
-## 5. Định dạng nào dùng được gì
+## Định dạng nào dùng được gì
 
 | Định dạng | Đuôi file | Cần | Ghi chú |
 |---|---|---|---|
@@ -112,9 +107,9 @@ $document = Converter::make($options)->convert('tai-lieu.pdf');
 | Audio | `.wav`, `.mp3`, `.m4a`, `.flac`, `.ogg` | `whisper.cpp` hoặc docling-serve | transcript |
 | Docling JSON | `.json` | không cần | import lại tài liệu đã convert |
 
-Đã đo trên container `php:8.3-cli` trắng (không poppler, không tesseract): convert được **19/25 fixture**, gồm PDF 500 trang trong 672 ms; 6 fixture còn lại là OCR và thông báo nói rõ cần cài gì.
+Trên container `php:8.3-cli` trắng (không poppler, không tesseract): convert được **19/25 fixture**, gồm PDF 500 trang trong 672 ms; phần còn lại là OCR và thông báo nói rõ cần cài gì.
 
-## 6. Cách hoạt động
+## Cách hoạt động
 
 1. **Trích xuất** — poppler (`pdftohtml -xml`) hoặc text matrix của `smalot/pdfparser` cho PDF; `XMLReader` streaming cho DOCX/PPTX/XLSX; DOM/XPath cho HTML.
 2. **Phân tích layout** ([`LayoutAnalyzer`](src/Layout/LayoutAnalyzer.php)) — dò cột bằng projection trục x, ghép các run cùng baseline thành dòng, sắp thứ tự đọc (phần tử spanning chia trang thành đoạn), nhận heading theo tỉ lệ font size (hoặc theo khoảng cách dòng khi không có font metric), nhận bảng theo độ ổn định số cell.
@@ -122,7 +117,7 @@ $document = Converter::make($options)->convert('tai-lieu.pdf');
 
 Không có mạng neural nào chạy trong tiến trình PHP, nên không có cold start và RAM không phình theo số trang.
 
-## 7. Hiệu năng (đo thực tế, tái lập được)
+## Hiệu năng (đo thực tế, tái lập được)
 
 So với **docling 2.158.0 + torch 2.15.0** (Python 3.12.16), cùng máy, cùng file, model warm cả hai bên, RAM đỉnh lấy từ `getrusage(ru_maxrss)`:
 
@@ -144,7 +139,7 @@ php tests/compare.php      # ghi COMPARISON.md với số đo trên máy bạn
 
 Chi tiết cách đo: [`COMPARISON.md`](COMPARISON.md) · [`BENCHMARK.md`](BENCHMARK.md).
 
-## 8. Tuỳ chỉnh
+## Tuỳ chỉnh
 
 ```php
 ConvertOptions::make()
@@ -164,9 +159,9 @@ ConvertOptions::make()
 
 Ép backend PDF thuần PHP: `DOCLING_PDF_BACKEND=pure`.
 
-**GPU:** PHP không có binding CUDA, nên GPU nghĩa là đẩy việc ML sang docling-serve chạy trên máy GPU (`docling-serve run --device cuda`, rồi `Converter::make()->serve('http://gpu-box:5001')`). Driver native cố ý chạy CPU vì đã ~0.3 ms/trang.
+**GPU:** PHP không có binding CUDA, nên GPU nghĩa là đẩy việc ML sang docling-serve trên máy GPU (`docling-serve run --device cuda`, rồi `Converter::make()->serve('http://gpu-box:5001')`). Driver native cố ý chạy CPU vì đã ~0.3 ms/trang.
 
-## 9. CLI
+## CLI
 
 ```bash
 php vendor/bin/docling doctor                 # báo cáo môi trường
@@ -177,7 +172,7 @@ php vendor/bin/docling bench big.pdf -n 5
 php vendor/bin/docling setup --yes
 ```
 
-## 10. Định dạng xuất
+## Định dạng xuất
 
 ```json
 {
@@ -196,15 +191,15 @@ php vendor/bin/docling setup --yes
 
 Helper: `markdown()`, `plainText()`, `pageCount()`, `tables()[n]->toRecords()`, `saveJson()` (streaming), `saveMarkdown()`, `DoclingDocument::fromArray()`.
 
-## 11. Giới hạn (nói thẳng)
+## Giới hạn (nói thẳng)
 
-- **Cấp heading trên đường dẫn PDF thuần PHP** — `smalot/pdfparser` có text matrix nhưng không có font metric, nên heading được dò theo khoảng cách dòng thay vì theo cỡ chữ. Cài poppler nếu cần `#`/`##` chính xác.
+- **Cấp heading trên đường dẫn PDF thuần PHP** — `smalot/pdfparser` có text matrix nhưng không có font metric, nên heading được dò theo khoảng cách dòng thay vì cỡ chữ. Cài poppler nếu cần `#`/`##` chính xác.
 - **Bảng không kẻ đường, merged cell, nested table** — heuristic hình học có thể gộp/tách cột sai; nên dùng `layout=ml`.
 - **Trang scan** cần `tesseract` + `pdftoppm`, thiếu thì báo lỗi rõ chứ không trả kết quả rác.
 - **Picture classification, formula, code enrichment** — chỉ có qua docling-serve.
 - **Audio và `.doc` đời cũ** cần `whisper.cpp` / `antiword`.
 
-## 12. Kiểm thử & CI
+## Kiểm thử & CI
 
 ```bash
 php tests/smoke.php                                     # 9 định dạng, tự sinh fixture, không cần mạng
@@ -221,7 +216,7 @@ docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm 
 | `PHP 8.2 / 8.3 / 8.4` | `composer validate --strict`, smoke 9 định dạng, fixture khó, backend PDF thuần PHP, `doctor` |
 | `docker clean room (php:8.3-cli)` | build image sạch và convert 25 fixture không có poppler/tesseract: 19 ok, 3 skip (OCR), 0 lỗi |
 
-## 13. Phát triển
+## Phát triển
 
 ```bash
 composer install
@@ -231,7 +226,7 @@ php bin/docling doctor
 
 Cấu trúc: [`src/Reader`](src/Reader) reader theo định dạng · [`src/Layout`](src/Layout) phân tích layout hình học · [`src/Driver`](src/Driver) native + docling-serve · [`src/Support`](src/Support) process/parallel/zip/env · [`src/DoclingDocument.php`](src/DoclingDocument.php) data model.
 
-## 14. Cài từ pre-release
+## Cài từ pre-release
 
 Package chưa có trên Packagist nên composer không resolve được theo tên. Trỏ composer vào repo một lần, rồi require:
 
