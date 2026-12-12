@@ -332,6 +332,23 @@ Result on that container (PHP 8.3.37, ext-zip=yes, no external binaries):
 
 22 of 25 fixtures convert with nothing but `composer require`; the 3 remaining are OCR, which no PHP-only package can do.
 
+### Optional native dependencies (one command)
+
+```bash
+php vendor/bin/docling setup            # show what is missing + the exact command for this OS
+php vendor/bin/docling setup --yes      # run it (apt/dnf/pacman/apk/brew/choco/scoop)
+php vendor/bin/docling setup --only=ocr --yes
+```
+
+**Why this is not automatic.** Composer only executes `scripts` declared by the **root** project; a dependency's scripts are deliberately ignored. A package can hook installation only as a **composer-plugin**, and Composer 2 makes the consumer opt in first:
+
+```bash
+composer config allow-plugins.nguyenthuan2412/docling-php-installer true
+composer require nguyenthuan2412/docling-php-installer
+```
+
+That installer package is optional - without it, the two-command flow above is the entire setup for OCR/audio/legacy `.doc`.
+
 ---
 
 ## Honest limitations
@@ -345,6 +362,22 @@ Result on that container (PHP 8.3.37, ext-zip=yes, no external binaries):
 - Handwritten text and non-Latin scripts depend entirely on the installed OCR/ASR engine.
 
 ---
+
+## Troubleshooting
+
+### Already ran `composer require`, still get "No PDF backend available"?
+
+Composer pins a VCS package to the commit it resolved at install time. Update it explicitly:
+
+```bash
+composer update nguyenthuan2412/docling-php
+```
+
+That message only exists in builds from before `smalot/pdfparser` became a hard requirement; current builds cannot emit it.
+
+### `composer require` fails with "requires PHP extension ext-zip"
+
+Install the extension, then re-run: `docker-php-ext-install zip` (official images), `apt install php8.3-zip` (Debian/Ubuntu), or enable `extension=zip` in `php.ini`.
 
 ## Development
 

@@ -34,7 +34,7 @@ array_shift($argv);
 $flags = [];
 $inputs = [];
 
-$valueFlags = ['to', 'out', 'layout', 'serve', 'max-pages', 'n', 'workers', 'device', 'pages', 'parallel'];
+$valueFlags = ['to', 'out', 'layout', 'serve', 'max-pages', 'n', 'workers', 'device', 'pages', 'parallel', 'only'];
 $count = count($argv);
 
 for ($index = 0; $index < $count; $index++) {
@@ -219,6 +219,41 @@ switch ($command) {
         }
 
         exit(0);
+
+    case 'setup':
+        $capabilities = isset($flags['only'])
+            ? array_values(array_intersect(
+                array_map('trim', explode(',', (string) $flags['only'])),
+                array_keys(DoclingPhp\Support\Setup::CAPABILITIES)
+            ))
+            : DoclingPhp\Support\Setup::missing();
+
+        echo DoclingPhp\Support\Setup::summary(), "\n";
+
+        if ($capabilities === []) {
+            echo "\nEverything optional is already installed.\n";
+            exit(0);
+        }
+
+        $command = DoclingPhp\Support\Setup::command($capabilities);
+
+        if ($command === []) {
+            echo "\nNo package manager detected. Install manually: poppler, tesseract, antiword.\n";
+            exit(1);
+        }
+
+        echo "\nWill run:\n  " . implode(' ', $command) . "\n";
+
+        if (!isset($flags['yes'])) {
+            echo "\nRe-run with --yes to execute (this may need sudo).\n";
+            exit(0);
+        }
+
+        echo "\nInstalling ...\n";
+        $ok = DoclingPhp\Support\Setup::install($capabilities);
+
+        echo $ok ? "done.\n" : "install command failed - check the output above.\n";
+        exit($ok ? 0 : 1);
 
     case 'doctor':
         $checks = [
