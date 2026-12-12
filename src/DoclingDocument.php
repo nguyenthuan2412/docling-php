@@ -979,11 +979,20 @@ final class DoclingDocument
 
     private static function escapeLatex(string $value): string
     {
-        return str_replace(
-            ['\\', '&', '%', '$', '#', '_', '{', '}', '~', '^'],
-            ['\\textbackslash{}', '\\&', '\\%', '\\$', '\\#', '\\_', '\\{', '\\}', '\\textasciitilde{}', '\\textasciicircum{}'],
-            $value
-        );
+        // strtr() is single-pass: inserted control sequences are not re-scanned,
+        // so "{" inside "\textbackslash{}" is not escaped again.
+        return strtr($value, [
+            '\\' => '\\textbackslash{}',
+            '&' => '\\&',
+            '%' => '\\%',
+            '$' => '\\$',
+            '#' => '\\#',
+            '_' => '\\_',
+            '{' => '\\{',
+            '}' => '\\}',
+            '~' => '\\textasciitilde{}',
+            '^' => '\\textasciicircum{}',
+        ]);
     }
 
     /**

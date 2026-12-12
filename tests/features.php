@@ -44,6 +44,7 @@ use DoclingPhp\Layout\LayoutAnalyzer;
 use DoclingPhp\Layout\Line;
 use DoclingPhp\Support\Chunker;
 use DoclingPhp\Support\LanguageDetector;
+use DoclingPhp\Support\Mime;
 use DoclingPhp\Support\Process;
 use DoclingPhp\Support\Zip;
 
@@ -1005,6 +1006,168 @@ $furnDoc->saveJson($furnFile);
 $furnDecoded = json_decode((string) file_get_contents($furnFile), true);
 check(isset($furnDecoded['furniture'][0]), 'furniture: in saveJson');
 check(count(DoclingDocument::fromArray($furnArray)->furniture()) === 2, 'furniture: roundtrip');
+
+// ---------------------------------------------------------------------------
+section('Edge cases: empty / malformed documents');
+
+$blank = new DoclingDocument('blank');
+
+check($blank->chunks() === [], 'edge: empty chunks');
+check($blank->toDocTags() === '', 'edge: empty doctags');
+check(str_contains($blank->toHtml(), '<main>'), 'edge: empty html still well-formed');
+check(str_contains($blank->toLatex(), '\\documentclass'), 'edge: empty latex well-formed');
+check(($blank->toArray()['texts'] ?? null) === [], 'edge: empty json texts');
+
+$restoredBlank = DoclingDocument::fromArray([]);
+check($restoredBlank->name() === 'document', 'edge: fromArray([]) defaults name');
+check($restoredBlank->isEmpty(), 'edge: fromArray([]) empty');
+
+$noUri = new DoclingDocument('no-uri');
+$noUri->addPicture('', []);
+check($noUri->markdown() === '', 'edge: picture without uri renders nothing');
+check(!str_contains($noUri->toHtml(), '<img'), 'edge: picture without uri no img');
+
+$emptyTable = new TableItem('#/tables/0', []);
+check($emptyTable->toCsv() === '', 'edge: empty table csv');
+check($emptyTable->numRows() === 0, 'edge: empty table rows');
+check(($emptyTable->toArray()['data']['num_rows'] ?? -1) === 0, 'edge: empty table json');
+
+$semicolon = new TableItem('#/tables/1', [[['t' => 'x;y'], ['t' => 'z']]]);
+check(str_contains($semicolon->toCsv(';'), '"x;y";z'), 'edge: csv custom delimiter');
+
+// ---------------------------------------------------------------------------
+section('Edge cases: rendering');
+
+$lists = new DoclingDocument('lists');
+$lists->addText('one', TextItem::LABEL_LIST);
+$lists->addText('two', TextItem::LABEL_LIST);
+$lists->addText('break', TextItem::LABEL_PARAGRAPH);
+$lists->addText('three', TextItem::LABEL_LIST);
+$listHtml = $lists->toHtml();
+check(substr_count($listHtml, '<ul>') === 2, 'edge: lists split around paragraph');
+
+$escaping = new DoclingDocument('esc');
+$escaping->addKeyValue('<k>', 'a&b');
+check(str_contains($escaping->toHtml(), ent('<k>')), 'edge: kv html key escaped');
+check(str_contains($escaping->toHtml(), 'a&' . 'amp;b'), 'edge: kv html value escaped');
+check(str_contains($escaping->toDocTags(), entTags('<k>')), 'edge: kv doctags escaped');
+
+$latexSpecials = new DoclingDocument('latex');
+$latexSpecials->addText('a\\b ~ c ^ d', TextItem::LABEL_PARAGRAPH);
+$latexText = $latexSpecials->toLatex();
+check(str_contains($latexText, '\\textbackslash{}'), 'edge: latex backslash');
+check(str_contains($latexText, '\\textasciitilde{}'), 'edge: latex tilde');
+check(str_contains($latexText, '\\textasciicircum{}'), 'edge: latex caret');
+
+// ---------------------------------------------------------------------------
+section('Edge cases: chunking');
+
+$zeroMeasure = new DoclingDocument('zero');
+$zeroMeasure->addText('no budget ever exceeded', TextItem::LABEL_PARAGRAPH);
+$zeroChunks = $zeroMeasure->chunks(10, 0, 0, static fn (string $text): int => 0);
+check(count($zeroChunks) === 1, 'edge: zero measure cannot loop forever');
+
+$duplicate = new DoclingDocument('dup');
+$duplicate->addText('Same', TextItem::LABEL_SECTION, 1);
+$duplicate->addText('first', TextItem::LABEL_PARAGRAPH);
+$duplicate->addText('Same', TextItem::LABEL_SECTION, 1);
+$duplicate->addText('second', TextItem::LABEL_PARAGRAPH);
+check(count($duplicate->chunks(500, 0)) === 2, 'edge: duplicate headings make two chunks');
+
+$noSpaces = new DoclingDocument('nospace');
+$noSpaces->addText(str_repeat('x', 250), TextItem::LABEL_PARAGRAPH);
+$noSpaceChunks = $noSpaces->chunks(100, 0);
+check(count($noSpaceChunks) === 3, 'edge: long word hard-splits');
+check(mb_strlen($noSpaceChunks[0]['text']) <= 100, 'edge: hard split respects budget');
+
+$pictureOnly = new DoclingDocument('pic');
+$pictureOnly->addPicture('x.png', ['Only caption']);
+check(($pictureOnly->chunks()[0]['text'] ?? '') === '[Only caption]', 'edge: picture-only chunk');
+
+$clamped = new Chunker(10, 0, 100);
+check(count($clamped->chunk($zeroMeasure)) >= 1, 'edge: minChars clamps to maxChars');
+
+// ---------------------------------------------------------------------------
+section('Edge cases: options + mime');
+
+$invalidLayout = false;
+
+try {
+    ConvertOptions::make()->withLayout('nonsense');
+} catch (\InvalidArgumentException) {
+    $invalidLayout = true;
+}
+
+check($invalidLayout, 'edge: invalid layout rejected');
+check(Mime::extension('https://x/a.PDF?q=1') === 'pdf', 'mime: url extension lowercased');
+check(Mime::fromPath('x.unknown') === 'application/octet-stream', 'mime: unknown type');
+check(Mime::isKnown('a.odt') && Mime::isKnown('a.epub') && Mime::isKnown('a.rtf'), 'mime: new formats known');
+
+if (is_file($tmp . '/in.docx')) {
+    $zipSafe = true;
+
+    try {
+        Zip::assertSafe($tmp . '/in.docx');
+    } catch (\Throwable) {
+        $zipSafe = false;
+    }
+
+    check($zipSafe, 'zip: normal docx passes guard');
+}
+
+// ---------------------------------------------------------------------------
+section('Edge cases: new readers');
+
+if (class_exists('ZipArchive')) {
+    $odtList = $tmp . '/list.odt';
+    zipFile($odtList, [
+        'mimetype' => 'application/vnd.oasis.opendocument.text',
+        'content.xml' => <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+ <office:body><office:text>
+  <text:list><text:list-item><text:p>list alpha</text:p></text:list-item><text:list-item><text:p>list beta</text:p></text:list-item></text:list>
+  <text:p>after list</text:p>
+ </office:text></office:body>
+</office:document-content>
+XML,
+    ]);
+    $odtListMarkdown = Converter::make($options)->convert($odtList)->markdown();
+    check(str_contains($odtListMarkdown, 'list alpha'), 'edge: odt list item');
+    check(str_contains($odtListMarkdown, 'after list'), 'edge: odt paragraph after list');
+
+    $epubFallback = $tmp . '/nospine.epub';
+    zipFile($epubFallback, [
+        'chap1.xhtml' => '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Fallback Head</h1><p>Fallback body.</p></body></html>',
+    ]);
+    $epubFallbackMarkdown = Converter::make($options)->convert($epubFallback)->markdown();
+    check(str_contains($epubFallbackMarkdown, 'Fallback Head'), 'edge: epub fallback without opf');
+} else {
+    echo "  (skip odt/epub edge: ext-zip missing)\n";
+}
+
+$base64Eml = $tmp . '/base64.eml';
+file_put_contents(
+    $base64Eml,
+    "Subject: Base64 Mail\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+    . base64_encode('Base64 body text.') . "\r\n"
+);
+$base64Markdown = Converter::make($options)->convert($base64Eml)->markdown();
+check(str_contains($base64Markdown, 'Base64 body text.'), 'edge: eml base64 body');
+
+$qpEml = $tmp . '/qp.eml';
+file_put_contents(
+    $qpEml,
+    "Subject: QP Mail\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nQuoted=20body=20text.\r\n"
+);
+$qpMarkdown = Converter::make($options)->convert($qpEml)->markdown();
+check(str_contains($qpMarkdown, 'Quoted body text.'), 'edge: eml quoted-printable');
+
+$rtfUnicode = $tmp . '/unicode.rtf';
+file_put_contents($rtfUnicode, "{\\rtf1\\ansi Unicode euro \\u8364? and e-acute \\'e9.\\par}");
+$rtfUnicodeMarkdown = Converter::make($options)->convert($rtfUnicode)->markdown();
+check(str_contains($rtfUnicodeMarkdown, '€'), 'edge: rtf \\u code point');
+check(str_contains($rtfUnicodeMarkdown, 'é'), 'edge: rtf codepage escape');
 
 // ---------------------------------------------------------------------------
 echo "\n" . str_repeat('-', 78) . "\n";
