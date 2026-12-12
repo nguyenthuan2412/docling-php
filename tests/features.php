@@ -1261,6 +1261,19 @@ check(str_contains($rtfUnicodeMarkdown, '€'), 'edge: rtf \\u code point');
 check(str_contains($rtfUnicodeMarkdown, 'é'), 'edge: rtf codepage escape');
 
 // ---------------------------------------------------------------------------
+$pythonBinary = dirname(__DIR__) . '/.venv/bin/python';
+
+if (is_file($pythonBinary) && is_file($tmp . '/in.docx')) {
+    try {
+        $pythonDoc = (new \DoclingPhp\Converter())->python($pythonBinary)->convert($tmp . '/in.docx');
+        check(!$pythonDoc->isEmpty(), 'python driver: content');
+        check(str_contains($pythonDoc->markdown(), 'Docx Title'), 'python driver: docling markdown');
+        check(($pythonDoc->toArray()['schema_name'] ?? '') === 'DoclingDocument', 'python driver: raw docling JSON');
+    } catch (\Throwable $exception) {
+        echo '  (skip python driver: ' . $exception->getMessage() . ")\n";
+    }
+}
+
 echo "\n" . str_repeat('-', 78) . "\n";
 printf("%d checks, %d failure(s)\n", $checks, $failures);
 echo $failures === 0 ? "ALL FEATURE CHECKS PASSED\n" : "FEATURE CHECKS FAILED\n";

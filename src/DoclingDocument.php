@@ -51,6 +51,11 @@ final class DoclingDocument
     /** @var array<string,mixed> */
     private array $meta = [];
 
+    /** @var array<string,mixed>|null exact docling output */
+    private ?array $rawArray = null;
+
+    private ?string $rawMarkdown = null;
+
     public function __construct(
         private string $name = 'document',
         private string $mimetype = 'application/octet-stream',
@@ -89,6 +94,29 @@ final class DoclingDocument
     public function meta(): array
     {
         return $this->meta;
+    }
+
+    /**
+     * Keep the exact JSON/markdown produced by docling itself (reference
+     * driver). When set, toArray()/markdown()/saveJson() return them verbatim.
+     *
+     * @param array<string,mixed> $array
+     */
+    public function withRaw(array $array, ?string $markdown = null): self
+    {
+        $clone = clone $this;
+        $clone->rawArray = $array;
+        $clone->rawMarkdown = $markdown;
+
+        return $clone;
+    }
+
+    /**
+     * @return array<string,mixed>|null
+     */
+    public function rawArray(): ?array
+    {
+        return $this->rawArray;
     }
 
     /**
@@ -387,6 +415,10 @@ final class DoclingDocument
 
     public function markdown(): string
     {
+        if ($this->rawMarkdown !== null) {
+            return $this->rawMarkdown;
+        }
+
         $blocks = [];
 
         foreach ($this->body as [$collection, $index]) {
@@ -1027,6 +1059,10 @@ final class DoclingDocument
      */
     public function toArray(): array
     {
+        if ($this->rawArray !== null) {
+            return $this->rawArray;
+        }
+
         $children = [];
 
         foreach ($this->body as [$collection, $index]) {
@@ -1094,6 +1130,19 @@ final class DoclingDocument
      */
     public function saveJson(string $path): void
     {
+        if ($this->rawArray !== null) {
+            $json = json_encode(
+                $this->rawArray,
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
+            );
+
+            if (file_put_contents($path, $json) === false) {
+                throw new Exception\ConversionException(sprintf('Cannot open "%s" for writing.', $path));
+            }
+
+            return;
+        }
+
         $handle = fopen($path, 'wb');
 
         if ($handle === false) {
