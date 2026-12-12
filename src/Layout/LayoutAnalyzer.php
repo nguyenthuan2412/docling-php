@@ -30,8 +30,12 @@ final class LayoutAnalyzer
     /** Lines wider than this are treated as full-width / spanning elements. */
     private const SPANNING = 0.65;
 
+    /** Keep each visual PDF line as a newline (default on). */
+    private readonly bool $preserveLineBreaks;
+
     public function __construct(private readonly ConvertOptions $options)
     {
+        $this->preserveLineBreaks = (bool) ($options->extra['preserve_line_breaks'] ?? true);
     }
 
     /**
@@ -636,7 +640,9 @@ final class LayoutAnalyzer
                     && ($previous['label'] ?? '') === TextItem::LABEL_PARAGRAPH
                     && preg_match('/[.!?…:;]$/u', $previousText) !== 1
                 ) {
-                    $out[$last]['text'] = $previousText . ' ' . $text;
+                    $out[$last]['text'] = $previousText
+                        . ($this->preserveLineBreaks ? "\n" : ' ')
+                        . $text;
 
                     if (isset($previous['bbox'], $block['bbox'])) {
                         $out[$last]['bbox'] = [
@@ -758,11 +764,17 @@ final class LayoutAnalyzer
             if (str_ends_with($text, '-') || str_ends_with($text, "\u{AD}")) {
                 $text = rtrim($text, "-\u{AD}") . $lineText;
             } else {
-                $text .= ' ' . $lineText;
+                $text .= ($this->preserveLineBreaks ? "\n" : ' ') . $lineText;
             }
         }
 
-        return (string) preg_replace('/\s+/u', ' ', $text);
+        $text = (string) preg_replace('/[ \t]+/u', ' ', $text);
+
+        if (!$this->preserveLineBreaks) {
+            $text = (string) preg_replace('/\s+/u', ' ', $text);
+        }
+
+        return trim($text);
     }
 
     private function headingLevel(Line $line, float $bodySize): int
