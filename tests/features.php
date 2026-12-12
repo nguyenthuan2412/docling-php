@@ -473,6 +473,14 @@ $spaced = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
 ], 612.0);
 check(str_contains($spaced[0]['text'] ?? '', 'sự kiện'), 'layout: real space preserved');
 
+$toc = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
+    new Line('Alpha ......... 1', 50, 20, 200, 12, 10),
+    new Line('Beta .......... 2', 50, 36, 200, 12, 10),
+    new Line('Gamma ......... 3', 50, 52, 200, 12, 10),
+], 612.0);
+check(($toc[0]['type'] ?? '') === 'table', 'layout: toc detected as table');
+check(count($toc[0]['grid'] ?? []) === 3, 'layout: toc keeps one row per entry');
+
 // ---------------------------------------------------------------------------
 section('Language detection: scripts');
 

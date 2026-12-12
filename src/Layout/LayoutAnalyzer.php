@@ -483,6 +483,19 @@ final class LayoutAnalyzer
             return null;
         }
 
+        // Table of contents: dot-leader lines ("Entry ..... 12") must stay on
+        // separate rows, as docling's layout model emits them (a 1-column
+        // table). Joining them with spaces produced one giant paragraph.
+        if ($this->options->tableStructure && $this->looksLikeToc($block)) {
+            $rows = [];
+
+            foreach ($block as $line) {
+                $rows[] = [['t' => trim($line->text)]];
+            }
+
+            return ['type' => 'table', 'grid' => $rows, 'captions' => [], 'bbox' => $this->bbox($block)];
+        }
+
         if ($this->options->tableStructure && count($block) >= 3) {
             $grid = $this->asTable($block, $pageWidth);
 
@@ -566,6 +579,28 @@ final class LayoutAnalyzer
             'b' => round($bottom, 2),
             'coord_origin' => 'TOPLEFT',
         ];
+    }
+
+    /**
+     * A block is a table of contents when most lines contain a dot leader.
+     *
+     * @param list<Line> $block
+     */
+    private function looksLikeToc(array $block): bool
+    {
+        if (count($block) < 3) {
+            return false;
+        }
+
+        $matches = 0;
+
+        foreach ($block as $line) {
+            if (preg_match('/\.{5,}\s*\S/u', $line->text) === 1) {
+                $matches++;
+            }
+        }
+
+        return $matches >= max(3, (int) ceil(count($block) * 0.6));
     }
 
     /**
