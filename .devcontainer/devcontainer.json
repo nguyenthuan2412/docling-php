@@ -1,7 +1,9 @@
 {
     "name": "docling-php",
-    "image": "mcr.microsoft.com/devcontainers/php:1-8.3-bookworm",
-    "postCreateCommand": "bash .devcontainer/post-create.sh",
+    "build": {
+        "dockerfile": "Dockerfile"
+    },
+    "remoteUser": "vscode",
     "customizations": {
         "vscode": {
             "extensions": [
@@ -9,6 +11,5 @@
                 "xdebug.php-debug"
             ]
         }
-    },
-    "remoteUser": "vscode"
+    }
 }
