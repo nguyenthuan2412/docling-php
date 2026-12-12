@@ -187,12 +187,21 @@ final class LayoutAnalyzer
         $right = null;
         $height = 0.0;
         $size = 0.0;
+        $lastLine = null;
 
         foreach ($row as $line) {
             if ($previousRight !== null) {
                 $gap = $line->left - $previousRight;
                 $spaceWidth = max(1.0, $line->size * 0.3);
-                $text .= $gap >= 1.8 * $spaceWidth ? '   ' : ' ';
+                $hasSpace = ($lastLine !== null && $lastLine->spaceAfter) || $line->spaceBefore;
+
+                if ($gap >= 1.8 * $spaceWidth) {
+                    $text .= '   ';
+                } elseif ($hasSpace || $gap > 0.15 * $line->size) {
+                    $text .= ' ';
+                }
+                // else: runs split only by a font change inside a word
+                // (e.g. italic emphasis) - concatenate without a space.
             }
 
             $text .= $line->text;
@@ -201,13 +210,24 @@ final class LayoutAnalyzer
             $right = $right === null ? $line->right() : max($right, $line->right());
             $height = max($height, $line->height);
             $size = max($size, $line->size);
+            $lastLine = $line;
         }
 
         $first = $row[0];
         $left ??= $first->left;
         $right ??= $first->right();
 
-        return new Line($text, $left, $first->top, $right - $left, $height ?: $first->height, $size ?: $first->size, $first->font);
+        return new Line(
+            $text,
+            $left,
+            $first->top,
+            $right - $left,
+            $height ?: $first->height,
+            $size ?: $first->size,
+            $first->font,
+            $first->spaceBefore,
+            $lastLine !== null ? $lastLine->spaceAfter : $first->spaceAfter
+        );
     }
 
     /**

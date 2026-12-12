@@ -20,6 +20,8 @@ final class Line
         public readonly float $height,
         public readonly float $size,
         public readonly string $font = '',
+        public readonly bool $spaceBefore = false,
+        public readonly bool $spaceAfter = false,
     ) {
     }
 

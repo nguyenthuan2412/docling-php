@@ -89,7 +89,10 @@ final class PdfPageParser
             }
 
             if ($reader->localName === 'text' && $buffer !== null) {
-                $text = trim((string) preg_replace('/\s+/u', ' ', $buffer['text']));
+                $raw = $buffer['text'];
+                $spaceBefore = preg_match('/^\s/u', $raw) === 1;
+                $spaceAfter = preg_match('/\s$/u', $raw) === 1;
+                $text = trim((string) preg_replace('/\s+/u', ' ', $raw));
 
                 if ($text !== '' && $page !== null) {
                     $font = $page->fonts[$buffer['font']] ?? null;
@@ -102,7 +105,9 @@ final class PdfPageParser
                         $buffer['width'],
                         $buffer['height'],
                         $size > 0 ? $size : 10.0,
-                        $font['family'] ?? ''
+                        $font['family'] ?? '',
+                        $spaceBefore,
+                        $spaceAfter
                     );
                 }
 
