@@ -9,6 +9,12 @@ declare(strict_types=1);
  * so it works offline and without composer install.
  */
 
+$vendorAutoload = dirname(__DIR__) . '/vendor/autoload.php';
+
+if (is_file($vendorAutoload)) {
+    require $vendorAutoload;
+}
+
 spl_autoload_register(static function (string $class): void {
     $prefix = 'DoclingPhp\\';
 

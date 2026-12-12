@@ -10,6 +10,7 @@ use DoclingPhp\DoclingDocument;
 use DoclingPhp\Document\TextItem;
 use DoclingPhp\Exception\ConversionException;
 use DoclingPhp\Layout\LayoutAnalyzer;
+use DoclingPhp\Layout\Line;
 use DoclingPhp\Support\AsyncExec;
 use DoclingPhp\Support\Mime;
 use DoclingPhp\Support\Parallel;
@@ -19,13 +20,14 @@ use DoclingPhp\Support\Process;
  * PDF reader.
  *
  * Backend order:
- *   1. pdftohtml -xml   -> line text + bbox + font size (best quality, C speed)
- *   2. pdftotext -layout-> plain text fallback
- *   3. smalot/pdfparser -> pure PHP fallback (if the package is installed)
+ *   1. pdftohtml -xml     -> line text + bbox + font size (best quality, C speed)
+ *   2. pdftotext -layout  -> plain text fallback
+ *   3. smalot/pdfparser   -> pure PHP, always available (a composer requirement),
+ *                            still feeds the layout analyzer via text matrices
  *   4. pdftoppm+tesseract -> OCR for scanned pages (opt-in via ConvertOptions::ocr)
  *
- * No model inference, so a 50 page digital PDF is typically parsed in
- * well under a second.
+ * Backends 1-2 are optional accelerators; 3 guarantees PDF works with nothing
+ * but `composer require`. Force it with DOCLING_PDF_BACKEND=pure.
  */
 final class PdfReader implements ReaderInterface
 {
@@ -47,18 +49,24 @@ final class PdfReader implements ReaderInterface
             throw new ConversionException(sprintf('File not found: %s', $path));
         }
 
-        if (Process::available('pdftohtml')) {
+        // DOCLING_PDF_BACKEND=pure forces the composer-only path (used by tests).
+        $backend = strtolower((string) (getenv('DOCLING_PDF_BACKEND') ?: 'auto'));
+        $pure = $backend === 'pure' || $backend === 'php';
+
+        if (!$pure && Process::available('pdftohtml')) {
             $this->readWithPdfToHtml($real, $doc, $options);
 
             return;
         }
 
-        if (Process::available('pdftotext')) {
+        if (!$pure && Process::available('pdftotext')) {
             $this->readWithPdfToText($real, $doc, $options);
 
             return;
         }
 
+        // Zero-dependency path: smalot/pdfparser is a composer requirement, so
+        // this always exists once the package is installed.
         if (class_exists(\Smalot\PdfParser\Parser::class)) {
             $this->readWithSmalot($real, $doc, $options);
 
@@ -66,8 +74,8 @@ final class PdfReader implements ReaderInterface
         }
 
         throw new ConversionException(
-            'No PDF backend available. Install poppler ("brew install poppler" / "apt install poppler-utils") '
-            . 'or require "smalot/pdfparser".'
+            'No PDF backend. "smalot/pdfparser" should be installed by composer - run "composer install". '
+            . 'For higher fidelity also install poppler ("apt install poppler-utils" / "brew install poppler").'
         );
     }
 
@@ -426,19 +434,147 @@ final class PdfReader implements ReaderInterface
         }
     }
 
+    /**
+     * Pure-PHP backend: no poppler, no shell, no binary of any kind.
+     *
+     * smalot/pdfparser decodes content streams and fonts; we take its
+     * text matrices (x, y and - when available - font id/size) and feed them
+     * through the same LayoutAnalyzer used for the poppler path, so column
+     * detection, reading order and table heuristics still apply.
+     */
     private function readWithSmalot(string $real, DoclingDocument $doc, ConvertOptions $options): void
     {
         $parser = new \Smalot\PdfParser\Parser();
         $pdf = $parser->parseFile($real);
+        $analyzer = new LayoutAnalyzer($options);
+
         $pageNumber = 0;
+        $produced = 0;
 
         foreach ($pdf->getPages() as $page) {
             $pageNumber++;
+            $width = $this->pageWidth($page);
+            $lines = [];
 
-            foreach ($this->paragraphs($page->getText()) as $paragraph) {
-                $doc->addText($paragraph, TextItem::LABEL_PARAGRAPH, 0, $pageNumber);
+            try {
+                $runs = $page->getDataTm();
+            } catch (\Throwable) {
+                $runs = [];
+            }
+
+            foreach ($runs as $run) {
+                $matrix = $run[0] ?? null;
+
+                if (!is_array($matrix)) {
+                    continue;
+                }
+
+                $text = trim((string) ($run[1] ?? ''));
+
+                if ($text === '') {
+                    continue;
+                }
+
+                $size = isset($run[3]) && (float) $run[3] > 0 ? (float) $run[3] : 0.0;
+                $height = $size > 0 ? $size : 10.0;
+                $left = (float) ($matrix[4] ?? 0);
+                $top = $this->flipY((float) ($matrix[5] ?? 0), $page);
+
+                $lines[] = new Line(
+                    $text,
+                    $left,
+                    $top,
+                    $this->estimateWidth($text, $height),
+                    $height,
+                    $height
+                );
+            }
+
+            if ($lines === []) {
+                foreach ($this->paragraphs($page->getText()) as $paragraph) {
+                    $doc->addText($paragraph, TextItem::LABEL_PARAGRAPH, 0, $pageNumber);
+                    $produced++;
+                }
+
+                continue;
+            }
+
+            foreach ($analyzer->analyze($lines, $width) as $block) {
+                if (($block['type'] ?? '') === 'table') {
+                    $doc->addTable($block['grid'], $block['captions'] ?? [], $pageNumber);
+                } else {
+                    $doc->addText(
+                        (string) ($block['text'] ?? ''),
+                        (string) ($block['label'] ?? TextItem::LABEL_PARAGRAPH),
+                        (int) ($block['level'] ?? 0),
+                        $pageNumber
+                    );
+                }
+
+                $produced++;
             }
         }
+
+        if ($produced === 0) {
+            throw new ConversionException(
+                'PDF produced no extractable text. If it is a scan, enable OCR (install tesseract) '
+                . 'or point Converter at a docling-serve instance.'
+            );
+        }
+    }
+
+    /**
+     * PDF user space has y growing upwards; the layout analyzer expects
+     * top-down coordinates, so flip around the page height.
+     *
+     * @param object $page
+     */
+    private function flipY(float $y, $page): float
+    {
+        $height = 0.0;
+
+        try {
+            $box = $page->get('MediaBox');
+
+            if (is_array($box) && count($box) >= 4) {
+                $height = (float) $box[3] - (float) $box[1];
+            }
+        } catch (\Throwable) {
+            $height = 0.0;
+        }
+
+        return $height > 1 ? $height - $y : 792.0 - $y;
+    }
+
+    /**
+     * @param object $page
+     */
+    private function pageWidth($page): float
+    {
+        try {
+            $box = $page->get('MediaBox');
+
+            if (is_array($box) && count($box) >= 4) {
+                $width = (float) $box[2] - (float) $box[0];
+
+                if ($width > 1) {
+                    return $width;
+                }
+            }
+        } catch (\Throwable) {
+            // fall through
+        }
+
+        return 612.0;
+    }
+
+    /**
+     * Rough advance-width estimate (~0.5 em per character) for proportional
+     * fonts. Only used for column/table geometry, never for the exported text.
+     */
+    private function estimateWidth(string $text, float $size): float
+    {
+        return max(1.0, mb_strlen($text) * $size * 0.5);
     }
 
     private function readWithOcr(string $real, DoclingDocument $doc, ConvertOptions $options): void

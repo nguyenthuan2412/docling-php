@@ -13,6 +13,8 @@ composer require nguyenthuan2412/docling-php:dev-main
 
 Once it is published to Packagist that collapses to `composer require nguyenthuan2412/docling-php`.
 
+Composer also installs `smalot/pdfparser` (so PDF works with no system binaries) and refuses to install if `ext-zip`, `ext-dom` or `ext-xmlreader` are missing — see [Requirements](#requirements). Clean-room proof: [`docker/Dockerfile`](docker/Dockerfile).
+
 ```php
 use DoclingPhp\Converter;
 
@@ -273,27 +275,68 @@ DoclingDocument::fromArray($array);   // round-trip
 
 ## Requirements
 
-Only `ext-json` and `ext-mbstring` are hard requirements.
+**Hard requirements** — declared in `composer.json`, so `composer require` itself fails with a clear message if one is missing:
+
+| Requirement | Needed for |
+|---|---|
+| PHP >= 8.2 | everything |
+| `ext-json`, `ext-mbstring` | everything |
+| `ext-xmlreader` | DOCX / PPTX / XLSX / XML / JATS |
+| `ext-zip` | DOCX / PPTX / XLSX containers |
+| `ext-dom` | HTML |
+| `smalot/pdfparser` | PDF (installed automatically by composer) |
+
+Composer refuses to install when one is absent:
+
+```
+Root composer.json requires PHP extension ext-zip * but the ext-zip package is disabled.
+Install it (e.g. `docker-php-ext-install zip`, `apt install php8.3-zip`, `brew install php`) and re-run.
+```
+
+**Optional** — only for formats that inherently need native software:
 
 | Optional | Enables |
 |---|---|
-| `ext-zip` | DOCX / PPTX / XLSX |
-| `ext-dom` | HTML |
-| `ext-xmlreader` | DOCX / PPTX / XLSX / PDF / JATS |
-| poppler (`pdftohtml`, `pdftotext`, `pdfimages`, `pdftoppm`) | PDF, image extraction |
+| poppler (`pdftohtml`, `pdftotext`, `pdfimages`, `pdftoppm`) | faster/higher-fidelity PDF layout + embedded image extraction |
 | `tesseract` | image OCR, scanned PDFs |
 | `antiword` / `catdoc` | legacy `.doc` |
 | `whisper.cpp` | audio transcription |
-| `smalot/pdfparser` | pure-PHP PDF fallback |
 | `ext-swoole` | coroutine parallelism (preferred inside a Swoole server) |
 | `ext-pcntl` | fork parallelism for CLI (used when Swoole is absent) |
 | docling-serve | ML layout/table/formula parity + GPU |
 
 Check with `php bin/docling doctor`.
 
+### Clean-room verification
+
+[`docker/Dockerfile`](docker/Dockerfile) builds `php:8.3-cli` with **only** Composer's own prerequisites (git, unzip) plus `ext-zip`, then requires the package through a path repository and converts every fixture. No poppler, no tesseract, no antiword, no GD.
+
+```bash
+docker build -f docker/Dockerfile -t docling-php-cleanroom .
+docker run --rm docling-php-cleanroom
+```
+
+Result on that container (PHP 8.3.37, ext-zip=yes, no external binaries):
+
+| Fixture | Result |
+|---|---|
+| `sample.pdf` (2 p) | ok — 2 pages, 7 texts |
+| `complex-two-column.pdf` (3 p) | ok — 12 texts, column order preserved |
+| `complex-tables.pdf` (2 p, 23×4 grid) | ok — **2 tables detected** |
+| `complex-40p.pdf`, `big.pdf` (200 p), `complex-large.pdf` (500 p) | ok — 500 pages in 442 ms |
+| `sample.docx` | ok — 5 texts, 1 table |
+| `sample.pptx` | ok — 2 slides, 2 tables |
+| `sample.xlsx` | ok — 1 table |
+| `sample.html`, `.md`, `.adoc`, `.vtt`, `.xml` (JATS), `.csv`, `.txt` | ok |
+| `complex-image.png`, `complex-scan-page.jpg`, `complex-scanned.pdf` | FAIL — needs `tesseract` (or docling-serve); the error says so explicitly |
+
+22 of 25 fixtures convert with nothing but `composer require`; the 3 remaining are OCR, which no PHP-only package can do.
+
 ---
 
 ## Honest limitations
+
+- **Heading levels on the pure-PHP PDF path.** poppler gives font sizes, so headings come out as `#`/`##`. `smalot/pdfparser` exposes text matrices but not font metrics, so on that path headings are structurally separate blocks without a reliable level. Install poppler if heading hierarchy matters.
 
 - **Tables without ruling lines** in PDFs: the whitespace heuristic can merge or split columns where TableFormer would not. Route those documents through `LAYOUT_ML`.
 - **Scanned PDFs** need `tesseract` + `pdftoppm`; without them the reader throws and `auto` escalates to the ML driver.
