@@ -195,11 +195,19 @@ final class Ocr
         $directory = self::tessdataDir($extra);
         $installed = self::installed($directory);
 
+        // tesseract lists script bundles (Latin, Cyrillic, HanS …) next to the
+        // real language codes; show the codes first because they are what users
+        // pass to --ocr-lang.
+        $primary = array_values(array_filter(
+            $installed,
+            static fn (string $language): bool => $language === strtolower($language)
+        ));
+
         return sprintf(
-            '%s | %d language(s)%s',
+            '%s | %d model(s)%s',
             Process::which('tesseract'),
             count($installed),
-            count($installed) > 0 ? ': ' . implode(',', array_slice($installed, 0, 10)) . (count($installed) > 10 ? ',…' : '') : ''
+            $primary === [] ? '' : ': ' . implode(',', array_slice($primary, 0, 12)) . (count($primary) > 12 ? ',…' : '')
         );
     }
 

@@ -199,7 +199,14 @@ $fonts = [
     'devanagari' => ['/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf', '/usr/share/fonts/truetype/noto/NotoSansDevanagariUI-Regular.ttf', '/System/Library/Fonts/Supplemental/Arial Unicode.ttf'],
     'thai' => ['/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf', '/System/Library/Fonts/Supplemental/Arial Unicode.ttf'],
     'cjk' => ['/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc', '/System/Library/Fonts/PingFang.ttc', '/System/Library/Fonts/Hiragino Sans GB.ttc', '/System/Library/Fonts/Supplemental/Arial Unicode.ttf'],
-    'hangul' => ['/usr/share/fonts/truetype/noto/NotoSansKR-Regular.otf', '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc', '/System/Library/Fonts/AppleSDGothicNeo.ttc', '/System/Library/Fonts/Supplemental/AppleGothic.ttf', '/System/Library/Fonts/Supplemental/Arial Unicode.ttf'],
+    'hangul' => [
+        '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+        '/usr/share/fonts/truetype/noto/NotoSansKR-Regular.otf',
+        '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc',
+        '/System/Library/Fonts/AppleSDGothicNeo.ttc',
+        '/System/Library/Fonts/Supplemental/AppleGothic.ttf',
+        '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
+    ],
 ];
 
 $findFont = static function (string $script) use ($fonts): ?string {
