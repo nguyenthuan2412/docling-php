@@ -199,6 +199,7 @@ php vendor/bin/docling convert a.pdf --to=html
 php vendor/bin/docling convert a.pdf --to=doctags
 php vendor/bin/docling convert scan.pdf --layout=ml --serve=http://gpu-box:5001
 php vendor/bin/docling convert 'docs/*.pdf'            # glob batch
+php vendor/bin/docling convert a.pdf --json            # machine-readable summary
 php vendor/bin/docling doctor --json
 php vendor/bin/docling bench big.pdf -n 5
 php vendor/bin/docling setup --yes

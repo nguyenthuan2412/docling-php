@@ -198,6 +198,7 @@ switch ($command) {
         }
 
         $failed = 0;
+        $summaries = [];
 
         foreach ($inputs as $input) {
             $started = microtime(true);
@@ -236,6 +237,19 @@ switch ($command) {
                 $document->pageCount(),
                 $elapsed
             );
+
+            $summaries[] = [
+                'input' => $input,
+                'output' => $output,
+                'blocks' => count($document->body()),
+                'pages' => $document->pageCount(),
+                'chars' => $document->charCount(),
+                'ms' => round($elapsed, 2),
+            ];
+        }
+
+        if (isset($flags['json'])) {
+            echo json_encode($summaries, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
         }
 
         exit($failed > 0 ? 1 : 0);
