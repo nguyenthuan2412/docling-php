@@ -898,6 +898,38 @@ check(str_contains($emlHtmlMarkdown, 'HTML Mail Head'), 'eml: multipart html pre
 check(str_contains($emlHtmlMarkdown, 'HTML body'), 'eml: html body');
 
 // ---------------------------------------------------------------------------
+section('Key-value + form items');
+
+$kvDoc = new DoclingDocument('kv');
+$kvDoc->addKeyValue('Invoice', 'INV-1', 2);
+$kvDoc->addFormItem('Email', 'a@b.c', 2);
+
+$kvArray = $kvDoc->toArray();
+
+check(($kvArray['key_value_items'][0]['key'] ?? '') === 'Invoice', 'kv: json key');
+check(($kvArray['key_value_items'][0]['value'] ?? '') === 'INV-1', 'kv: json value');
+check(($kvArray['form_items'][0]['name'] ?? '') === 'Email', 'form: json name');
+check(str_contains($kvDoc->markdown(), '**Invoice**: INV-1'), 'kv: markdown');
+check(str_contains($kvDoc->plainText(), 'Invoice: INV-1'), 'kv: plain text');
+check(str_contains($kvDoc->toHtml(), '<dl class="key-values">'), 'kv: html dl');
+check(str_contains($kvDoc->toHtml(), '<dd>INV-1</dd>'), 'kv: html value');
+check(str_contains($kvDoc->toHtml(), '<table class="form-items">'), 'form: html table');
+check(str_contains($kvDoc->toDocTags(), '<key_value><key>Invoice</key><value>INV-1</value></key_value>'), 'kv: doctags');
+check(str_contains($kvDoc->toDocTags(), '<form_item><name>Email</name>'), 'form: doctags');
+check(str_contains($kvDoc->toLatex(), '\\textbf{Invoice}'), 'kv: latex');
+check(str_contains($kvDoc->chunks()[0]['text'] ?? '', 'Invoice: INV-1'), 'kv: chunk');
+
+$kvJsonFile = $tmp . '/kv.json';
+$kvDoc->saveJson($kvJsonFile);
+$kvDecoded = json_decode((string) file_get_contents($kvJsonFile), true);
+check(isset($kvDecoded['key_value_items'][0]), 'kv: saveJson');
+check(isset($kvDecoded['form_items'][0]), 'form: saveJson');
+
+$kvRestored = DoclingDocument::fromArray($kvArray);
+check(count($kvRestored->keyValues()) === 1, 'kv: roundtrip');
+check(count($kvRestored->formItems()) === 1, 'form: roundtrip');
+
+// ---------------------------------------------------------------------------
 echo "\n" . str_repeat('-', 78) . "\n";
 printf("%d checks, %d failure(s)\n", $checks, $failures);
 echo $failures === 0 ? "ALL FEATURE CHECKS PASSED\n" : "FEATURE CHECKS FAILED\n";

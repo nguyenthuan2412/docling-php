@@ -163,6 +163,26 @@ function converterFromFlags(array $flags, ConvertOptions $options): Converter
 
 switch ($command) {
     case 'convert':
+        $expanded = [];
+
+        foreach ($inputs as $input) {
+            if (strpbrk($input, '*?[') !== false) {
+                $matches = glob($input);
+
+                if (is_array($matches) && $matches !== []) {
+                    foreach ($matches as $match) {
+                        $expanded[] = $match;
+                    }
+
+                    continue;
+                }
+            }
+
+            $expanded[] = $input;
+        }
+
+        $inputs = $expanded;
+
         if ($inputs === []) {
             usage();
             exit(1);
@@ -284,7 +304,7 @@ switch ($command) {
 
         echo '  ' . implode(' ', $command) . "\n";
 
-        if (!isset($flags['yes'])) {
+        if (!isset($flags['yes']) || isset($flags['dry-run'])) {
             echo "\nRe-run with --yes to execute (this may need sudo).\n";
             exit(0);
         }

@@ -197,6 +197,8 @@ php vendor/bin/docling convert a.docx --to=json
 php vendor/bin/docling convert a.pdf --to=html
 php vendor/bin/docling convert a.pdf --to=doctags
 php vendor/bin/docling convert scan.pdf --layout=ml --serve=http://gpu-box:5001
+php vendor/bin/docling convert 'docs/*.pdf'            # batch glob
+php vendor/bin/docling doctor --json
 php vendor/bin/docling bench big.pdf -n 5
 php vendor/bin/docling setup --yes
 ```
@@ -220,7 +222,7 @@ php vendor/bin/docling setup --yes
 
 Helper: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `toLatex()`, `pageCount()`, `pages()`, `tables()[n]->toRecords()`, `tables()[n]->toCsv()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `saveLatex()`, `chunks()`, `DoclingDocument::fromArray()`.
 
-JSON cũng có map `pages` (kích thước, ảnh tuỳ chọn) và `groups` (cây section) khi có; `fromArray()` đọc lại cả hai.
+JSON cũng có map `pages` (kích thước, ảnh tuỳ chọn) và `groups` (cây section) khi có; `fromArray()` đọc lại cả hai. `addKeyValue()` / `addFormItem()` điền `key_value_items` / `form_items`, được xuất ở mọi định dạng và đưa vào chunk.
 
 Mỗi text item có thể mang `prov` (`page_no`, `bbox` `{l,t,r,b,coord_origin}`, `charspan`) và `confidence` (điểm OCR trung bình) tuỳ chọn. Item từ đường PDF poppler có bounding box thật; reader khác chỉ có số trang.
 

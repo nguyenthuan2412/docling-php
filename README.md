@@ -197,6 +197,8 @@ php vendor/bin/docling convert a.docx --to=json
 php vendor/bin/docling convert a.pdf --to=html
 php vendor/bin/docling convert a.pdf --to=doctags
 php vendor/bin/docling convert scan.pdf --layout=ml --serve=http://gpu-box:5001
+php vendor/bin/docling convert 'docs/*.pdf'            # glob batch
+php vendor/bin/docling doctor --json
 php vendor/bin/docling bench big.pdf -n 5
 php vendor/bin/docling setup --yes
 ```
@@ -220,7 +222,7 @@ php vendor/bin/docling setup --yes
 
 Helpers: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `toLatex()`, `pageCount()`, `pages()`, `tables()[n]->toRecords()`, `tables()[n]->toCsv()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `saveLatex()`, `chunks()`, `DoclingDocument::fromArray()`.
 
-The JSON also carries a `pages` map (size, optional image) and `groups` (section tree) when they are available; both are read back by `fromArray()`.
+The JSON also carries a `pages` map (size, optional image) and `groups` (section tree) when they are available; both are read back by `fromArray()`. `addKeyValue()` / `addFormItem()` populate `key_value_items` / `form_items`, which are exported in every format and included in chunks.
 
 Each text item may carry `prov` (`page_no`, `bbox` `{l,t,r,b,coord_origin}`, `charspan`) and an optional `confidence` (OCR mean). Items produced by the poppler PDF path get a real bounding box; other readers emit page numbers only.
 

@@ -39,6 +39,12 @@ final class DoclingDocument
     /** @var array<int,array{page_no:int,size?:array{width:float,height:float},image?:string}> */
     private array $pages = [];
 
+    /** @var list<array<string,mixed>> */
+    private array $keyValues = [];
+
+    /** @var list<array<string,mixed>> */
+    private array $formItems = [];
+
     /** @var array<string,mixed> */
     private array $meta = [];
 
@@ -200,6 +206,54 @@ final class DoclingDocument
         return $this->pages;
     }
 
+    /**
+     * @param array<string,mixed> $prov
+     */
+    public function addKeyValue(string $key, string $value, ?int $page = null, array $prov = []): self
+    {
+        $this->keyValues[] = [
+            'self_ref' => '#/key_value_items/' . count($this->keyValues),
+            'label' => 'key_value',
+            'key' => $key,
+            'value' => $value,
+            'prov' => $prov !== [] ? $prov : ($page !== null ? [['page_no' => $page]] : []),
+        ];
+
+        return $this;
+    }
+
+    /**
+     * @return list<array<string,mixed>>
+     */
+    public function keyValues(): array
+    {
+        return $this->keyValues;
+    }
+
+    /**
+     * @param array<string,mixed> $prov
+     */
+    public function addFormItem(string $name, string $value, ?int $page = null, array $prov = []): self
+    {
+        $this->formItems[] = [
+            'self_ref' => '#/form_items/' . count($this->formItems),
+            'label' => 'form',
+            'name' => $name,
+            'value' => $value,
+            'prov' => $prov !== [] ? $prov : ($page !== null ? [['page_no' => $page]] : []),
+        ];
+
+        return $this;
+    }
+
+    /**
+     * @return list<array<string,mixed>>
+     */
+    public function formItems(): array
+    {
+        return $this->formItems;
+    }
+
     public function isEmpty(): bool
     {
         return $this->body === [];
@@ -261,6 +315,14 @@ final class DoclingDocument
             }
         }
 
+        foreach ($this->keyValues as $item) {
+            $parts[] = (string) ($item['key'] ?? '') . ': ' . (string) ($item['value'] ?? '');
+        }
+
+        foreach ($this->formItems as $item) {
+            $parts[] = (string) ($item['name'] ?? '') . ': ' . (string) ($item['value'] ?? '');
+        }
+
         return implode("\n", $parts);
     }
 
@@ -280,6 +342,14 @@ final class DoclingDocument
             if ($block !== '') {
                 $blocks[] = $block;
             }
+        }
+
+        foreach ($this->keyValues as $item) {
+            $blocks[] = '**' . (string) ($item['key'] ?? '') . '**: ' . (string) ($item['value'] ?? '');
+        }
+
+        foreach ($this->formItems as $item) {
+            $blocks[] = '**' . (string) ($item['name'] ?? '') . '**: ' . (string) ($item['value'] ?? '');
         }
 
         return (string) preg_replace("/\n{3,}/", "\n\n", implode("\n\n", $blocks));
@@ -402,6 +472,29 @@ final class DoclingDocument
         }
 
         $flushList();
+
+        if ($this->keyValues !== []) {
+            $definitions = [];
+
+            foreach ($this->keyValues as $item) {
+                $definitions[] = '<dt>' . self::escapeHtml((string) ($item['key'] ?? '')) . '</dt>'
+                    . '<dd>' . self::escapeHtml((string) ($item['value'] ?? '')) . '</dd>';
+            }
+
+            $parts[] = '<dl class="key-values">' . implode('', $definitions) . '</dl>';
+        }
+
+        if ($this->formItems !== []) {
+            $rows = ['<table class="form-items"><tbody>'];
+
+            foreach ($this->formItems as $item) {
+                $rows[] = '<tr><th>' . self::escapeHtml((string) ($item['name'] ?? '')) . '</th><td>'
+                    . self::escapeHtml((string) ($item['value'] ?? '')) . '</td></tr>';
+            }
+
+            $rows[] = '</tbody></table>';
+            $parts[] = implode('', $rows);
+        }
 
         $body = implode("\n", array_filter($parts, static fn (string $part): bool => $part !== ''));
 
@@ -579,6 +672,16 @@ final class DoclingDocument
             }
         }
 
+        foreach ($this->keyValues as $item) {
+            $lines[] = '<key_value><key>' . self::escapeDocTags((string) ($item['key'] ?? ''))
+                . '</key><value>' . self::escapeDocTags((string) ($item['value'] ?? '')) . '</value></key_value>';
+        }
+
+        foreach ($this->formItems as $item) {
+            $lines[] = '<form_item><name>' . self::escapeDocTags((string) ($item['name'] ?? ''))
+                . '</name><value>' . self::escapeDocTags((string) ($item['value'] ?? '')) . '</value></form_item>';
+        }
+
         return $lines === [] ? '' : implode("\n", $lines) . "\n";
     }
 
@@ -732,6 +835,16 @@ final class DoclingDocument
 
         $flushList();
 
+        foreach ($this->keyValues as $item) {
+            $parts[] = '\\textbf{' . self::escapeLatex((string) ($item['key'] ?? '')) . '}: '
+                . self::escapeLatex((string) ($item['value'] ?? ''));
+        }
+
+        foreach ($this->formItems as $item) {
+            $parts[] = '\\textbf{' . self::escapeLatex((string) ($item['name'] ?? '')) . '}: '
+                . self::escapeLatex((string) ($item['value'] ?? ''));
+        }
+
         $body = implode("\n\n", array_filter($parts, static fn (string $part): bool => $part !== ''));
 
         return "\\documentclass{article}\n\\usepackage[utf8]{inputenc}\n\\usepackage{graphicx}\n"
@@ -878,6 +991,14 @@ final class DoclingDocument
             $out['groups'] = $groups;
         }
 
+        if ($this->keyValues !== []) {
+            $out['key_value_items'] = $this->keyValues;
+        }
+
+        if ($this->formItems !== []) {
+            $out['form_items'] = $this->formItems;
+        }
+
         if ($this->meta !== []) {
             $out['metadata'] = $this->meta;
         }
@@ -938,6 +1059,14 @@ final class DoclingDocument
 
             if ($groups !== []) {
                 fwrite($handle, ',"groups":' . json_encode($groups, $flags));
+            }
+
+            if ($this->keyValues !== []) {
+                fwrite($handle, ',"key_value_items":' . json_encode($this->keyValues, $flags));
+            }
+
+            if ($this->formItems !== []) {
+                fwrite($handle, ',"form_items":' . json_encode($this->formItems, $flags));
             }
 
             if ($this->meta !== []) {
@@ -1006,6 +1135,28 @@ final class DoclingDocument
                 (float) ($row['size']['height'] ?? 0.0),
                 isset($row['image']) ? (string) $row['image'] : null
             );
+        }
+
+        foreach ($data['key_value_items'] ?? [] as $row) {
+            if (is_array($row)) {
+                $doc->addKeyValue(
+                    (string) ($row['key'] ?? ''),
+                    (string) ($row['value'] ?? ''),
+                    isset($row['prov'][0]['page_no']) ? (int) $row['prov'][0]['page_no'] : null,
+                    is_array($row['prov'] ?? null) ? $row['prov'] : []
+                );
+            }
+        }
+
+        foreach ($data['form_items'] ?? [] as $row) {
+            if (is_array($row)) {
+                $doc->addFormItem(
+                    (string) ($row['name'] ?? ''),
+                    (string) ($row['value'] ?? ''),
+                    isset($row['prov'][0]['page_no']) ? (int) $row['prov'][0]['page_no'] : null,
+                    is_array($row['prov'] ?? null) ? $row['prov'] : []
+                );
+            }
         }
 
         $refs = [];

@@ -87,6 +87,22 @@ final class Chunker
             }
         }
 
+        foreach ($doc->keyValues() as $item) {
+            $this->ingest(
+                (string) ($item['key'] ?? '') . ': ' . (string) ($item['value'] ?? ''),
+                isset($item['prov'][0]['page_no']) ? (int) $item['prov'][0]['page_no'] : null,
+                (string) ($item['self_ref'] ?? '')
+            );
+        }
+
+        foreach ($doc->formItems() as $item) {
+            $this->ingest(
+                (string) ($item['name'] ?? '') . ': ' . (string) ($item['value'] ?? ''),
+                isset($item['prov'][0]['page_no']) ? (int) $item['prov'][0]['page_no'] : null,
+                (string) ($item['self_ref'] ?? '')
+            );
+        }
+
         $this->flush();
         $this->mergeSmall();
 
