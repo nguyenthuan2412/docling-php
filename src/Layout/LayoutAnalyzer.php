@@ -51,7 +51,9 @@ final class LayoutAnalyzer
         if (count($bands) <= 1) {
             $rows = $this->assembleRows($lines);
 
-            return $this->classifyAll($this->groupBlocks($rows), $this->bodySize($rows), $pageWidth);
+            return $this->mergeContinuations(
+                $this->classifyAll($this->groupBlocks($rows), $this->bodySize($rows), $pageWidth)
+            );
         }
 
         /** @var array<int,list<Line>> $perBand */
@@ -74,7 +76,9 @@ final class LayoutAnalyzer
         if ($this->looksLikeTable($perBand, $bands)) {
             $rows = $this->assembleRows($lines);
 
-            return $this->classifyAll($this->groupBlocks($rows), $this->bodySize($rows), $pageWidth);
+            return $this->mergeContinuations(
+                $this->classifyAll($this->groupBlocks($rows), $this->bodySize($rows), $pageWidth)
+            );
         }
 
         $rows = $spanning;
@@ -85,7 +89,9 @@ final class LayoutAnalyzer
             }
         }
 
-        return $this->multiColumn($rows, $bands, $this->bodySize($rows), $pageWidth);
+        return $this->mergeContinuations(
+            $this->multiColumn($rows, $bands, $this->bodySize($rows), $pageWidth)
+        );
     }
 
     /**
@@ -518,7 +524,12 @@ final class LayoutAnalyzer
 
         $ratio = $bodySize > 0 ? $maxSize / $bodySize : 1.0;
 
-        if ($ratio >= 1.12 && mb_strlen($text) <= 160) {
+        $length = mb_strlen($text);
+        $startsUpper = preg_match('/^[\p{Lu}\p{N}]/u', $text) === 1;
+
+        // A heading starts uppercase/digit. Long, slightly-larger lines that
+        // start lowercase are paragraph continuations, not headings.
+        if ($ratio >= 1.12 && $length <= 160 && $startsUpper && ($ratio >= 1.35 || $length <= 90)) {
             $level = $ratio >= 1.7 ? 1 : ($ratio >= 1.35 ? 2 : 3);
             $label = $level === 1 && count($block) === 1 ? TextItem::LABEL_TITLE : TextItem::LABEL_SECTION;
 
@@ -579,6 +590,64 @@ final class LayoutAnalyzer
             'b' => round($bottom, 2),
             'coord_origin' => 'TOPLEFT',
         ];
+    }
+
+    /**
+     * Merge paragraph blocks that continue the previous one: a block starting
+     * lowercase/punctuation after an unterminated paragraph is a wrap, not a
+     * heading or a new paragraph. Layout segmentation can split sentences when
+     * a line uses a slightly larger font.
+     *
+     * @param list<array<string,mixed>> $blocks
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function mergeContinuations(array $blocks): array
+    {
+        $out = [];
+
+        foreach ($blocks as $block) {
+            if (($block['type'] ?? '') !== 'text') {
+                $out[] = $block;
+                continue;
+            }
+
+            $label = (string) ($block['label'] ?? TextItem::LABEL_PARAGRAPH);
+            $text = trim((string) ($block['text'] ?? ''));
+
+            if ($label === TextItem::LABEL_PARAGRAPH
+                && $text !== ''
+                && preg_match('/^[\p{Ll}\)\],;:]/u', $text) === 1
+                && $out !== []
+            ) {
+                $last = count($out) - 1;
+                $previous = $out[$last];
+                $previousText = rtrim((string) ($previous['text'] ?? ''));
+
+                if (($previous['type'] ?? '') === 'text'
+                    && ($previous['label'] ?? '') === TextItem::LABEL_PARAGRAPH
+                    && preg_match('/[.!?…:]$/u', $previousText) !== 1
+                ) {
+                    $out[$last]['text'] = $previousText . ' ' . $text;
+
+                    if (isset($previous['bbox'], $block['bbox'])) {
+                        $out[$last]['bbox'] = [
+                            'l' => min((float) $previous['bbox']['l'], (float) $block['bbox']['l']),
+                            't' => min((float) $previous['bbox']['t'], (float) $block['bbox']['t']),
+                            'r' => max((float) $previous['bbox']['r'], (float) $block['bbox']['r']),
+                            'b' => max((float) $previous['bbox']['b'], (float) $block['bbox']['b']),
+                            'coord_origin' => $previous['bbox']['coord_origin'] ?? 'TOPLEFT',
+                        ];
+                    }
+
+                    continue;
+                }
+            }
+
+            $out[] = $block;
+        }
+
+        return $out;
     }
 
     /**

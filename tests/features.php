@@ -481,6 +481,17 @@ $toc = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
 check(($toc[0]['type'] ?? '') === 'table', 'layout: toc detected as table');
 check(count($toc[0]['grid'] ?? []) === 3, 'layout: toc keeps one row per entry');
 
+// A lowercase continuation line in a slightly larger font must not become a
+// heading; it is merged into the previous paragraph.
+$longBody = str_repeat('nội dung văn bản và ', 20) . 'của (các)';
+$merged = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
+    new Line($longBody, 50, 20, 520, 12, 10),
+    new Line('bên còn lại. Mặc dù có tầm quan trọng như vậy, song trên thực tế các điều khoản trong', 50, 200, 520, 12, 12),
+], 612.0);
+check(count($merged) === 1, 'layout: continuation merged into paragraph');
+check(($merged[0]['label'] ?? '') === TextItem::LABEL_PARAGRAPH, 'layout: lowercase continuation not heading');
+check(str_contains($merged[0]['text'] ?? '', 'bên còn lại'), 'layout: continuation text preserved');
+
 // ---------------------------------------------------------------------------
 section('Language detection: scripts');
 
