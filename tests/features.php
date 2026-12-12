@@ -275,6 +275,15 @@ $plain = $doc->plainText();
 check(str_contains($plain, 'The Title'), 'txt: contains title');
 check(str_contains($plain, 'a | b'), 'txt: flattened table');
 
+$paraText = new DoclingDocument('p');
+$paraText->addText('first paragraph', TextItem::LABEL_PARAGRAPH);
+$paraText->addText('second paragraph', TextItem::LABEL_PARAGRAPH);
+check($paraText->plainText() === "first paragraph\n\nsecond paragraph", 'txt: blank line between paragraphs');
+
+$paraTable = new DoclingDocument('t');
+$paraTable->addTable([[['t' => 'r1c1'], ['t' => 'r1c2']], [['t' => 'r2c1'], ['t' => 'r2c2']]]);
+check($paraTable->plainText() === "r1c1 | r1c2\nr2c1 | r2c2", 'txt: single newline between table rows');
+
 // ---------------------------------------------------------------------------
 section('DocTags export');
 

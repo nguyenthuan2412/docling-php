@@ -354,14 +354,19 @@ final class DoclingDocument
 
         foreach ($this->body as [$collection, $index]) {
             if ($collection === 'texts') {
-                $parts[] = $this->texts[$index]->text;
+                // Drop Markdown hard-break trailing spaces; keep the newlines.
+                $parts[] = str_replace("  \n", "\n", $this->texts[$index]->text);
             } elseif ($collection === 'tables') {
+                $rows = [];
+
                 foreach ($this->tables[$index]->grid as $row) {
-                    $parts[] = implode(' | ', array_map(
+                    $rows[] = implode(' | ', array_map(
                         static fn (array $cell): string => trim($cell['t'] ?? ''),
                         $row
                     ));
                 }
+
+                $parts[] = implode("\n", $rows);
             }
         }
 
@@ -373,7 +378,11 @@ final class DoclingDocument
             $parts[] = (string) ($item['name'] ?? '') . ': ' . (string) ($item['value'] ?? '');
         }
 
-        return implode("\n", $parts);
+        // Blank line between blocks (paragraphs/tables), single newline inside.
+        return implode("\n\n", array_values(array_filter(
+            $parts,
+            static fn (string $part): bool => trim($part) !== ''
+        )));
     }
 
     public function markdown(): string
