@@ -269,10 +269,6 @@ URL inputs must be `http(s)` and resolve to a public address; redirects are foll
 - **Picture classification, formulas, code enrichment** — ML only, via docling-serve.
 - **Audio and legacy `.doc`** need `whisper.cpp` / `antiword`.
 
-## Contributing
-
-Development setup, the test suite and CI details live in [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
 ## Pre-release builds
 
 The package is not on Packagist yet, so composer cannot resolve it by name. Point composer at this repository once, then require it:

@@ -269,10 +269,6 @@ URL phải là `http(s)` và phân giải ra địa chỉ công khai; redirect �
 - **Picture classification, formula, code enrichment** — chỉ có qua docling-serve.
 - **Audio và `.doc` đời cũ** cần `whisper.cpp` / `antiword`.
 
-## Đóng góp
-
-Hướng dẫn cài đặt dev, bộ test và CI nằm trong [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
 ## Cài từ pre-release
 
 Package chưa có trên Packagist nên composer không resolve được theo tên. Trỏ composer vào repo một lần, rồi require:
