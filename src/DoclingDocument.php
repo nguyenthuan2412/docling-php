@@ -286,6 +286,24 @@ final class DoclingDocument
         return $this->furniture;
     }
 
+    /**
+     * docling exports furniture as a map keyed by self_ref (unlike the list
+     * collections), so mirror that shape in JSON.
+     *
+     * @return array<string,array<string,mixed>>
+     */
+    private function furnitureMap(): array
+    {
+        $map = [];
+
+        foreach ($this->furniture as $item) {
+            $ref = (string) ($item['self_ref'] ?? '#/furniture/' . count($map));
+            $map[$ref] = $item;
+        }
+
+        return $map;
+    }
+
     public function isEmpty(): bool
     {
         return $this->body === [];
@@ -1046,7 +1064,7 @@ final class DoclingDocument
         }
 
         if ($this->furniture !== []) {
-            $out['furniture'] = $this->furniture;
+            $out['furniture'] = $this->furnitureMap();
         }
 
         if ($this->meta !== []) {
@@ -1120,7 +1138,7 @@ final class DoclingDocument
             }
 
             if ($this->furniture !== []) {
-                fwrite($handle, ',"furniture":' . json_encode($this->furniture, $flags));
+                fwrite($handle, ',"furniture":' . json_encode($this->furnitureMap(), $flags));
             }
 
             if ($this->meta !== []) {

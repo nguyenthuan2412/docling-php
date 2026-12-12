@@ -274,6 +274,7 @@ URL inputs must be `http(s)` and resolve to a public address (SSRF guard). Repea
 ```bash
 php tests/smoke.php                                     # 9 formats, self-generated fixtures, offline
 php tests/features.php                                  # exports, chunking, provenance, edge cases, 264 checks
+php tests/all_formats.php                               # every format + structural parity vs python docling (needs .venv)
 php tests/gen_complex.php && php tests/bench_complex.php # hard fixtures + quality assertions
 php tests/compare.php                                    # head-to-head vs python docling
 docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm docling-php-cleanroom

@@ -999,12 +999,12 @@ $furnDoc->addFurniture('Page 1', 1);
 check(count($furnDoc->furniture()) === 2, 'furniture: deduplicated by text');
 
 $furnArray = $furnDoc->toArray();
-check(isset($furnArray['furniture'][0]), 'furniture: in json');
+check(isset($furnArray['furniture']['#/furniture/0']), 'furniture: in json');
 
 $furnFile = $tmp . '/furniture.json';
 $furnDoc->saveJson($furnFile);
 $furnDecoded = json_decode((string) file_get_contents($furnFile), true);
-check(isset($furnDecoded['furniture'][0]), 'furniture: in saveJson');
+check(isset($furnDecoded['furniture']['#/furniture/0']), 'furniture: in saveJson');
 check(count(DoclingDocument::fromArray($furnArray)->furniture()) === 2, 'furniture: roundtrip');
 
 // ---------------------------------------------------------------------------

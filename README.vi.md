@@ -274,6 +274,7 @@ URL phải là `http(s)` và phân giải ra địa chỉ công khai (chống SS
 ```bash
 php tests/smoke.php                                     # 9 định dạng, tự sinh fixture, không cần mạng
 php tests/features.php                                  # export, chunking, provenance, edge case (264 check)
+php tests/all_formats.php                               # mọi định dạng + parity cấu trúc với python docling (cần .venv)
 php tests/gen_complex.php && php tests/bench_complex.php # fixture khó + assertion chất lượng
 php tests/compare.php                                    # so sánh trực tiếp với python docling
 docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm docling-php-cleanroom
