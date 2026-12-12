@@ -1,5 +1,7 @@
 # docling-php
 
+[![CI](https://github.com/nguyenthuan2412/docling-php/actions/workflows/ci.yml/badge.svg)](https://github.com/nguyenthuan2412/docling-php/actions/workflows/ci.yml)
+
 Docling-compatible document conversion for PHP — **one `composer require`, no Python, no model download**.
 
 Converts PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS, images and DoclingDocument JSON into the same `DoclingDocument` structure docling produces (JSON + Markdown), so downstream RAG/LLM code is portable between the two.
@@ -378,6 +380,24 @@ That message only exists in builds from before `smalot/pdfparser` became a hard 
 ### `composer require` fails with "requires PHP extension ext-zip"
 
 Install the extension, then re-run: `docker-php-ext-install zip` (official images), `apt install php8.3-zip` (Debian/Ubuntu), or enable `extension=zip` in `php.ini`.
+
+## CI (GitHub Actions, Linux)
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs three jobs on `ubuntu-latest`:
+
+| Job | What it proves |
+|---|---|
+| `composer require (no system tools)` | asserts the runner has **no** `pdftohtml`/`pdftotext`/`tesseract`/`antiword`, installs the package into an empty project with a path repository, converts 12 fixtures through `vendor/autoload.php`, and checks that composer **refuses** to install when `ext-zip` is disabled |
+| `PHP 8.2 / 8.3 / 8.4` | `composer validate --strict`, 9-format smoke, hard fixtures + quality assertions, pure-PHP PDF backend (`DOCLING_PDF_BACKEND=pure`), `bin/docling doctor` |
+| `docker clean room (php:8.3-cli)` | builds [`docker/Dockerfile`](docker/Dockerfile) and converts 25 fixtures inside it; OCR-only fixtures are explicitly listed as expected failures |
+
+Latest run on this commit:
+
+```
+✓ composer require (no system tools)   12 fixture(s), 0 failure(s)
+✓ PHP 8.2 / 8.3 / 8.4                 ALL CHECKS PASSED
+✓ docker clean room                 19 ok, 3 skipped (OCR), 0 failures
+```
 
 ## Development
 
