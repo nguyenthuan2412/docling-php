@@ -1,0 +1,14 @@
+{
+    "name": "docling-php",
+    "image": "mcr.microsoft.com/devcontainers/php:1-8.3-bookworm",
+    "postCreateCommand": "bash .devcontainer/post-create.sh",
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "bmewburn.vscode-intelephense-client",
+                "xdebug.php-debug"
+            ]
+        }
+    },
+    "remoteUser": "vscode"
+}
