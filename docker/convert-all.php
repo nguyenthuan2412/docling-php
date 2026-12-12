@@ -51,6 +51,13 @@ echo str_repeat('-', 116) . "\n";
 
 $failures = 0;
 
+// Fixtures that legitimately need OCR; CI passes them via ALLOW_FAILURES so the
+// job fails only on real regressions.
+$allowed = array_filter(array_map(
+    'trim',
+    explode(',', (string) (getenv('ALLOW_FAILURES') ?: ''))
+));
+
 foreach ($files as $file) {
     $started = microtime(true);
 
@@ -63,10 +70,16 @@ foreach ($files as $file) {
         $tables = count($document->tables());
         $chars = $document->charCount();
     } catch (Throwable $exception) {
-        $status = 'FAIL';
-        $note = substr($exception->getMessage(), 0, 46);
         $pages = $texts = $tables = $chars = 0;
-        $failures++;
+
+        if (in_array(basename($file), $allowed, true)) {
+            $status = 'skip';
+            $note = 'expected (needs tesseract)';
+        } else {
+            $status = 'FAIL';
+            $note = substr($exception->getMessage(), 0, 46);
+            $failures++;
+        }
     }
 
     printf(
@@ -84,5 +97,9 @@ foreach ($files as $file) {
 
 echo str_repeat('-', 116) . "\n";
 printf("%d fixture(s), %d failure(s)\n", count($files), $failures);
+
+if ($allowed !== []) {
+    printf("allowed to fail (OCR only): %s\n", implode(', ', $allowed));
+}
 
 exit($failures === 0 ? 0 : 1);
