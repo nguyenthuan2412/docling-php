@@ -473,13 +473,15 @@ $spaced = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
 ], 612.0);
 check(str_contains($spaced[0]['text'] ?? '', 'sự kiện'), 'layout: real space preserved');
 
-$toc = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
-    new Line('Alpha ......... 1', 50, 20, 200, 12, 10),
-    new Line('Beta .......... 2', 50, 36, 200, 12, 10),
-    new Line('Gamma ......... 3', 50, 52, 200, 12, 10),
-], 612.0);
+$tocLines = [];
+
+for ($index = 1; $index <= 8; $index++) {
+    $tocLines[] = new Line("Entry {$index} ......... {$index}", 50, 20 + ($index - 1) * 16, 200, 12, 10);
+}
+
+$toc = (new LayoutAnalyzer(ConvertOptions::make()))->analyze($tocLines, 612.0);
 check(($toc[0]['type'] ?? '') === 'table', 'layout: toc detected as table');
-check(count($toc[0]['grid'] ?? []) === 3, 'layout: toc keeps one row per entry');
+check(count($toc[0]['grid'] ?? []) === 8, 'layout: toc keeps one row per entry');
 
 // PDF has no newline characters: visual lines must be reconstructed as \n
 // inside a paragraph, without introducing blank lines.

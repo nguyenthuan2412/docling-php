@@ -448,7 +448,10 @@ final class LayoutAnalyzer
                 && (($line->size / $previous->size >= 1.3) || ($previous->size / $line->size >= 1.3));
             $overlap = min($line->right(), $previous->right()) - max($line->left, $previous->left);
 
-            if ($gap > 1.35 * $reference || $sizeJump || $overlap <= 0) {
+            // Normal line pitch is ~0-1pt extra; a paragraph gap is ~0.8x the
+            // line height (measured 18-19pt for 22pt lines). 1.35x was too
+            // high and merged separate paragraphs.
+            if ($gap > 0.65 * $reference || $sizeJump || $overlap <= 0) {
                 $blocks[] = $current;
                 $current = [$line];
             } else {
@@ -671,19 +674,20 @@ final class LayoutAnalyzer
      */
     private function looksLikeToc(array $block): bool
     {
-        if (count($block) < 3) {
+        if (count($block) < 8) {
             return false;
         }
 
         $matches = 0;
 
         foreach ($block as $line) {
-            if (preg_match('/\.{5,}\s*\S/u', $line->text) === 1) {
+            // Real TOC entries end with a page reference: ".... trang 03" or ".... 12".
+            if (preg_match('/\.{5,}.*(?:trang\s*\d+|\d+)\s*$/iu', $line->text) === 1) {
                 $matches++;
             }
         }
 
-        return $matches >= max(3, (int) ceil(count($block) * 0.6));
+        return $matches >= max(6, (int) ceil(count($block) * 0.6));
     }
 
     /**
@@ -696,6 +700,18 @@ final class LayoutAnalyzer
      */
     private function asTable(array $block, float $pageWidth): ?array
     {
+        // Justified paragraph lines also contain double spaces. Real table
+        // rows are short; long lines are prose, not a grid.
+        $totalLength = 0;
+
+        foreach ($block as $line) {
+            $totalLength += mb_strlen($line->text);
+        }
+
+        if (($totalLength / max(1, count($block))) > 100) {
+            return null;
+        }
+
         $rows = [];
         $counts = [];
 
