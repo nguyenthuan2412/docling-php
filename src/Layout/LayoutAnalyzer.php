@@ -436,7 +436,12 @@ final class LayoutAnalyzer
 
             $gap = $line->top - $previous->bottom();
             $reference = max(1.0, ($line->height + $previous->height) / 2);
-            $sizeJump = abs($line->size - $previous->size) >= 0.6;
+            // A PDF has no explicit paragraph marker: infer from geometry.
+            // A small font-size change inside normal line spacing is an inline
+            // run (bold/superscript), not a new paragraph; only a clear size
+            // jump (>= 1.3x) or a larger vertical gap starts a new block.
+            $sizeJump = $previous->size > 0 && $line->size > 0
+                && (($line->size / $previous->size >= 1.3) || ($previous->size / $line->size >= 1.3));
             $overlap = min($line->right(), $previous->right()) - max($line->left, $previous->left);
 
             if ($gap > 1.35 * $reference || $sizeJump || $overlap <= 0) {
@@ -614,19 +619,22 @@ final class LayoutAnalyzer
 
             $label = (string) ($block['label'] ?? TextItem::LABEL_PARAGRAPH);
             $text = trim((string) ($block['text'] ?? ''));
+            $continuable = in_array($label, [
+                TextItem::LABEL_PARAGRAPH,
+                TextItem::LABEL_SECTION,
+                TextItem::LABEL_TITLE,
+            ], true);
+            $looksContinued = preg_match('/^[\p{Ll}\)\]\(,;:]/u', $text) === 1
+                || preg_match('/[;:]/u', $text) === 1;
 
-            if ($label === TextItem::LABEL_PARAGRAPH
-                && $text !== ''
-                && preg_match('/^[\p{Ll}\)\],;:]/u', $text) === 1
-                && $out !== []
-            ) {
+            if ($continuable && $text !== '' && $looksContinued && $out !== []) {
                 $last = count($out) - 1;
                 $previous = $out[$last];
                 $previousText = rtrim((string) ($previous['text'] ?? ''));
 
                 if (($previous['type'] ?? '') === 'text'
                     && ($previous['label'] ?? '') === TextItem::LABEL_PARAGRAPH
-                    && preg_match('/[.!?…:]$/u', $previousText) !== 1
+                    && preg_match('/[.!?…:;]$/u', $previousText) !== 1
                 ) {
                     $out[$last]['text'] = $previousText . ' ' . $text;
 
