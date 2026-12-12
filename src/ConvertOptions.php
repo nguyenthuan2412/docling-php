@@ -58,6 +58,7 @@ final class ConvertOptions
         public int $timeout = 180,
         public int $maxPages = 0,
         public array $extra = [],
+        public $progress = null,
     ) {
     }
 
@@ -185,6 +186,18 @@ final class ConvertOptions
     {
         $clone = clone $this;
         $clone->extra = $extra + $this->extra;
+
+        return $clone;
+    }
+
+    /**
+     * Per-stage progress callback: `function (array $event): bool`.
+     * Returning false cancels the conversion.
+     */
+    public function withProgress(callable $progress): self
+    {
+        $clone = clone $this;
+        $clone->progress = $progress;
 
         return $clone;
     }

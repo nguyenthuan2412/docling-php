@@ -101,6 +101,8 @@ final class PdfReader implements ReaderInterface
                         'blocks' => $needsOcr ? [] : $analyzer->analyze($page->lines, $page->width),
                     ];
 
+                    $this->reportProgress($options, $page->number);
+
                     // release the page immediately - keeps RSS flat on long docs
                     unset($page);
                 }
@@ -112,7 +114,7 @@ final class PdfReader implements ReaderInterface
         }
 
         if (!($options->extra['keep_furniture'] ?? false)) {
-            $this->stripFurniture($pages);
+            $this->stripFurniture($pages, $doc);
         }
 
         $this->runOcr($pages, $real, $options);
@@ -150,13 +152,28 @@ final class PdfReader implements ReaderInterface
     }
 
     /**
+     * @param array<string,mixed> $event
+     */
+    private function reportProgress(ConvertOptions $options, int $page): void
+    {
+        if (!is_callable($options->progress)) {
+            return;
+        }
+
+        if (($options->progress)(['stage' => 'page', 'page' => $page]) === false) {
+            throw new ConversionException('Conversion cancelled.');
+        }
+    }
+
+    /**
      * Drop repeated short blocks at the top and bottom of pages (running
      * headers, footers, "Page N"). Positional + frequency based; opt out with
-     * extra['keep_furniture'] = true.
+     * extra['keep_furniture'] = true. Removed text is kept in the furniture
+     * collection for traceability.
      *
      * @param array<int,array{ocr:bool,blocks:list<array<string,mixed>>}> $pages
      */
-    private function stripFurniture(array &$pages): void
+    private function stripFurniture(array &$pages, DoclingDocument $doc): void
     {
         $count = count($pages);
 
@@ -202,11 +219,28 @@ final class PdfReader implements ReaderInterface
                 continue;
             }
 
-            while ($blocks !== [] && isset($furniture[$this->furnitureKey($blocks[0]) ?? ''])) {
+            while ($blocks !== []) {
+                $text = $this->furnitureText($blocks[0]);
+                $key = $this->furnitureKey($blocks[0]);
+
+                if ($text === null || $key === null || !isset($furniture[$key])) {
+                    break;
+                }
+
+                $doc->addFurniture($text, $number);
                 array_shift($blocks);
             }
 
-            while ($blocks !== [] && isset($furniture[$this->furnitureKey($blocks[count($blocks) - 1]) ?? ''])) {
+            while ($blocks !== []) {
+                $last = $blocks[count($blocks) - 1];
+                $text = $this->furnitureText($last);
+                $key = $this->furnitureKey($last);
+
+                if ($text === null || $key === null || !isset($furniture[$key])) {
+                    break;
+                }
+
+                $doc->addFurniture($text, $number);
                 array_pop($blocks);
             }
 
@@ -222,19 +256,33 @@ final class PdfReader implements ReaderInterface
      */
     private function furnitureKey($block): ?string
     {
+        $text = $this->furnitureText($block);
+
+        if ($text === null) {
+            return null;
+        }
+
+        $text = (string) preg_replace('/\s+/u', ' ', $text);
+
+        return (string) preg_replace('/\d+/u', '#', mb_strtolower($text));
+    }
+
+    /**
+     * @param array<string,mixed>|null $block
+     */
+    private function furnitureText($block): ?string
+    {
         if (!is_array($block) || ($block['type'] ?? '') !== 'text') {
             return null;
         }
 
-        $text = (string) ($block['text'] ?? '');
+        $text = trim((string) ($block['text'] ?? ''));
 
         if ($text === '' || mb_strlen($text) > 120) {
             return null;
         }
 
-        $text = (string) preg_replace('/\s+/u', ' ', trim($text));
-
-        return (string) preg_replace('/\d+/u', '#', mb_strtolower($text));
+        return $text;
     }
 
     /**

@@ -171,7 +171,7 @@ final class Ocr
      * Opt-in only (heavier than read()): runs a TSV pass for the chosen
      * language. Use when you need a quality signal per page/item.
      *
-     * @return array{text:string,confidence:?float}
+     * @return array{text:string,confidence:?float,lines:list<array{text:string,confidence:?float}>}
      */
     public static function readWithConfidence(string $image, array $extra = [], int $timeout = 120): array
     {
@@ -200,13 +200,12 @@ final class Ocr
     }
 
     /**
-     * @return array{text:string,confidence:?float}
+     * @return array{text:string,confidence:?float,lines:list<array{text:string,confidence:?float}>}
      */
     private static function parseTsv(string $tsv): array
     {
+        /** @var array<string,array{words:list<string>,total:float,count:int}> $lines */
         $lines = [];
-        $total = 0.0;
-        $words = 0;
 
         foreach (explode("\n", $tsv) as $index => $row) {
             if ($index === 0 || trim($row) === '') {
@@ -226,19 +225,31 @@ final class Ocr
                 continue;
             }
 
-            $lines[$cells[2] . '.' . $cells[3] . '.' . $cells[4]][] = $word;
-            $total += $confidence;
-            $words++;
+            $key = $cells[2] . '.' . $cells[3] . '.' . $cells[4];
+            $lines[$key] ??= ['words' => [], 'total' => 0.0, 'count' => 0];
+            $lines[$key]['words'][] = $word;
+            $lines[$key]['total'] += $confidence;
+            $lines[$key]['count']++;
         }
 
-        $text = implode("\n", array_map(
-            static fn (array $words): string => implode(' ', $words),
-            $lines
-        ));
+        $textLines = [];
+        $resultLines = [];
+        $total = 0.0;
+        $count = 0;
+
+        foreach ($lines as $line) {
+            $lineText = implode(' ', $line['words']);
+            $textLines[] = $lineText;
+            $lineConfidence = $line['count'] > 0 ? round($line['total'] / $line['count'], 2) : null;
+            $resultLines[] = ['text' => $lineText, 'confidence' => $lineConfidence];
+            $total += $line['total'];
+            $count += $line['count'];
+        }
 
         return [
-            'text' => $text,
-            'confidence' => $words > 0 ? round($total / $words, 2) : null,
+            'text' => implode("\n", $textLines),
+            'confidence' => $count > 0 ? round($total / $count, 2) : null,
+            'lines' => $resultLines,
         ];
     }
 

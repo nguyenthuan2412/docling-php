@@ -797,6 +797,31 @@ if (Process::available('pdftohtml')) {
     $keep = ConvertOptions::make()->withOcr(false)->withExtra(['keep_furniture' => true]);
     $keptMarkdown = Converter::make($keep)->convert($furniturePdf)->markdown();
     check(str_contains($keptMarkdown, 'ACME'), 'furniture: keep_furniture opt-out');
+    check(count($furn->furniture()) >= 1, 'furniture: recorded on the document');
+
+    $pageEvents = [];
+    $progress = ConvertOptions::make()->withOcr(false)->withProgress(
+        static function (array $event) use (&$pageEvents): bool {
+            if (($event['stage'] ?? '') === 'page') {
+                $pageEvents[] = $event['page'] ?? 0;
+            }
+
+            return true;
+        }
+    );
+    Converter::make($progress)->convert($furniturePdf);
+    check(count($pageEvents) === 3, 'progress: one event per page');
+
+    $cancel = ConvertOptions::make()->withOcr(false)->withProgress(static fn (array $event): bool => false);
+    $cancelled = false;
+
+    try {
+        Converter::make($cancel)->convert($furniturePdf);
+    } catch (\Throwable $exception) {
+        $cancelled = str_contains($exception->getMessage(), 'cancelled');
+    }
+
+    check($cancelled, 'progress: returning false cancels');
 } else {
     echo "  (skip pdf furniture: pdftohtml missing)\n";
 }
@@ -928,6 +953,58 @@ check(isset($kvDecoded['form_items'][0]), 'form: saveJson');
 $kvRestored = DoclingDocument::fromArray($kvArray);
 check(count($kvRestored->keyValues()) === 1, 'kv: roundtrip');
 check(count($kvRestored->formItems()) === 1, 'form: roundtrip');
+
+// ---------------------------------------------------------------------------
+section('Chunker: token-aware measure');
+
+$wordCount = static function (string $text): int {
+    $trimmed = trim($text);
+
+    return $trimmed === '' ? 0 : count(preg_split('/\s+/u', $trimmed) ?: []);
+};
+
+$wordsDoc = new DoclingDocument('words');
+$wordsDoc->addText('one two three four five six seven eight nine ten', TextItem::LABEL_PARAGRAPH, 0);
+$tokenChunks = $wordsDoc->chunks(3, 0, 0, $wordCount);
+
+check(count($tokenChunks) >= 3, 'chunk: token budget splits (' . count($tokenChunks) . ')');
+
+$withinBudget = true;
+
+foreach ($tokenChunks as $chunk) {
+    if ($wordCount($chunk['text']) > 3) {
+        $withinBudget = false;
+    }
+}
+
+check($withinBudget, 'chunk: each token chunk within budget');
+
+// ---------------------------------------------------------------------------
+section('Groups: parent links');
+
+$parentGroups = $pagedArray['groups'] ?? [];
+
+check(array_key_exists('parent', $parentGroups[0] ?? []) && $parentGroups[0]['parent'] === null, 'groups: root has null parent');
+check(($parentGroups[1]['parent'] ?? '') === '#/groups/0', 'groups: child points at parent');
+
+// ---------------------------------------------------------------------------
+section('Furniture collection');
+
+$furnDoc = new DoclingDocument('f');
+$furnDoc->addFurniture('ACME Confidential', 1);
+$furnDoc->addFurniture('ACME Confidential', 2);
+$furnDoc->addFurniture('Page 1', 1);
+
+check(count($furnDoc->furniture()) === 2, 'furniture: deduplicated by text');
+
+$furnArray = $furnDoc->toArray();
+check(isset($furnArray['furniture'][0]), 'furniture: in json');
+
+$furnFile = $tmp . '/furniture.json';
+$furnDoc->saveJson($furnFile);
+$furnDecoded = json_decode((string) file_get_contents($furnFile), true);
+check(isset($furnDecoded['furniture'][0]), 'furniture: in saveJson');
+check(count(DoclingDocument::fromArray($furnArray)->furniture()) === 2, 'furniture: roundtrip');
 
 // ---------------------------------------------------------------------------
 echo "\n" . str_repeat('-', 78) . "\n";

@@ -45,6 +45,9 @@ final class DoclingDocument
     /** @var list<array<string,mixed>> */
     private array $formItems = [];
 
+    /** @var list<array<string,mixed>> */
+    private array $furniture = [];
+
     /** @var array<string,mixed> */
     private array $meta = [];
 
@@ -252,6 +255,35 @@ final class DoclingDocument
     public function formItems(): array
     {
         return $this->formItems;
+    }
+
+    /**
+     * Record a repeated running header/footer (deduplicated by text).
+     */
+    public function addFurniture(string $text, ?int $page = null): self
+    {
+        foreach ($this->furniture as $existing) {
+            if ((string) ($existing['text'] ?? '') === $text) {
+                return $this;
+            }
+        }
+
+        $this->furniture[] = [
+            'self_ref' => '#/furniture/' . count($this->furniture),
+            'label' => 'furniture',
+            'text' => $text,
+            'prov' => $page !== null ? [['page_no' => $page]] : [],
+        ];
+
+        return $this;
+    }
+
+    /**
+     * @return list<array<string,mixed>>
+     */
+    public function furniture(): array
+    {
+        return $this->furniture;
     }
 
     public function isEmpty(): bool
@@ -697,9 +729,9 @@ final class DoclingDocument
      *
      * @return list<array{text:string,page:?int,pages:list<int>,headings:list<string>,refs:list<string>}>
      */
-    public function chunks(int $maxChars = 2000, int $overlap = 0, int $minChars = 0): array
+    public function chunks(int $maxChars = 2000, int $overlap = 0, int $minChars = 0, ?callable $measure = null): array
     {
-        return (new \DoclingPhp\Support\Chunker($maxChars, $overlap, $minChars))->chunk($this);
+        return (new \DoclingPhp\Support\Chunker($maxChars, $overlap, $minChars, $measure))->chunk($this);
     }
 
     /**
@@ -772,11 +804,16 @@ final class DoclingDocument
                     $groups[$open['index']]['children'][] = $ref;
                 }
 
+                $parent = $stack === []
+                    ? null
+                    : $groups[$stack[count($stack) - 1]['index']]['self_ref'];
+
                 $groups[] = [
                     'self_ref' => '#/groups/' . count($groups),
                     'label' => 'section',
                     'name' => $item->text,
                     'level' => $level,
+                    'parent' => $parent,
                     'children' => [],
                 ];
                 $stack[] = ['index' => count($groups) - 1, 'level' => $level];
@@ -999,6 +1036,10 @@ final class DoclingDocument
             $out['form_items'] = $this->formItems;
         }
 
+        if ($this->furniture !== []) {
+            $out['furniture'] = $this->furniture;
+        }
+
         if ($this->meta !== []) {
             $out['metadata'] = $this->meta;
         }
@@ -1067,6 +1108,10 @@ final class DoclingDocument
 
             if ($this->formItems !== []) {
                 fwrite($handle, ',"form_items":' . json_encode($this->formItems, $flags));
+            }
+
+            if ($this->furniture !== []) {
+                fwrite($handle, ',"furniture":' . json_encode($this->furniture, $flags));
             }
 
             if ($this->meta !== []) {
@@ -1155,6 +1200,15 @@ final class DoclingDocument
                     (string) ($row['value'] ?? ''),
                     isset($row['prov'][0]['page_no']) ? (int) $row['prov'][0]['page_no'] : null,
                     is_array($row['prov'] ?? null) ? $row['prov'] : []
+                );
+            }
+        }
+
+        foreach ($data['furniture'] ?? [] as $row) {
+            if (is_array($row)) {
+                $doc->addFurniture(
+                    (string) ($row['text'] ?? ''),
+                    isset($row['prov'][0]['page_no']) ? (int) $row['prov'][0]['page_no'] : null
                 );
             }
         }

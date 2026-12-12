@@ -179,6 +179,7 @@ ConvertOptions::make()
     ->withWorkers(8)                                // song song theo trang
     ->withParallel(ConvertOptions::PARALLEL_SWOOLE) // auto | swoole | pcntl | serial
     ->withDevice(ConvertOptions::DEVICE_AUTO)       // auto | cpu | cuda | mps (chỉ ML driver)
+    ->withProgress(fn (array $event) => true)       // sự kiện từng trang; trả false để huỷ
     ->withExtra(['password' => 'secret']);          // tham số riêng của backend
 ```
 
@@ -222,7 +223,7 @@ php vendor/bin/docling setup --yes
 
 Helper: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `toLatex()`, `pageCount()`, `pages()`, `tables()[n]->toRecords()`, `tables()[n]->toCsv()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `saveLatex()`, `chunks()`, `DoclingDocument::fromArray()`.
 
-JSON cũng có map `pages` (kích thước, ảnh tuỳ chọn) và `groups` (cây section) khi có; `fromArray()` đọc lại cả hai. `addKeyValue()` / `addFormItem()` điền `key_value_items` / `form_items`, được xuất ở mọi định dạng và đưa vào chunk.
+JSON cũng có map `pages` (kích thước, ảnh tuỳ chọn), `groups` (cây section kèm `parent`), `furniture` (header/footer bị lọc), và `key_value_items` / `form_items` (qua `addKeyValue()` / `addFormItem()`) khi có. `fromArray()` đọc lại tất cả; mọi định dạng đều xuất và chunker đưa vào chunk.
 
 Mỗi text item có thể mang `prov` (`page_no`, `bbox` `{l,t,r,b,coord_origin}`, `charspan`) và `confidence` (điểm OCR trung bình) tuỳ chọn. Item từ đường PDF poppler có bounding box thật; reader khác chỉ có số trang.
 
@@ -240,7 +241,11 @@ foreach ($document->chunks(1500, 150) as $chunk) {
 }
 ```
 
-Thuần PHP, không tokenizer: `maxChars` là ngân sách ký tự (~4 ký tự/token với tiếng Anh). Block quá dài cắt theo ranh giới câu khi có thể (không thì theo ranh giới từ), và `minChars` gộp mẩu chunk cuối quá nhỏ vào chunk trước.
+Mặc định thuần PHP, không tokenizer: `maxChars` là ngân sách ký tự (~4 ký tự/token với tiếng Anh). Block quá dài cắt theo ranh giới câu khi có thể (không thì theo ranh giới từ), và `minChars` gộp mẩu chunk cuối quá nhỏ vào chunk trước. Truyền tham số thứ tư để ngân sách theo token:
+
+```php
+$document->chunks(400, 0, 50, fn (string $t) => count(preg_split('/\s+/', trim($t)) ?: []));
+```
 
 ## Giới hạn an toàn
 

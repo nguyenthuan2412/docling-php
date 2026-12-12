@@ -53,8 +53,25 @@ final class ImageReader implements ReaderInterface
 
         if (($options->extra['ocr_confidence'] ?? false)) {
             $result = Ocr::readWithConfidence($real, $options->extra, $options->timeout);
+
+            if (($result['lines'] ?? []) !== []) {
+                foreach ($result['lines'] as $line) {
+                    $lineText = trim((string) ($line['text'] ?? ''));
+
+                    if ($lineText !== '') {
+                        $doc->addText($lineText, TextItem::LABEL_PARAGRAPH, 0, 1, [], $line['confidence'] ?? null);
+                    }
+                }
+
+                if ($doc->isEmpty()) {
+                    throw new ConversionException('OCR produced no text.');
+                }
+
+                return;
+            }
+
             $text = $result['text'];
-            $confidence = $result['confidence'];
+            $confidence = $result['confidence'] ?? null;
         } else {
             $text = Ocr::read($real, $options->extra, $options->timeout);
         }

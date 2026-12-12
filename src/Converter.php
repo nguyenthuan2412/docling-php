@@ -97,7 +97,13 @@ final class Converter
             }
 
             try {
+                $this->emitProgress($options, ['stage' => 'driver', 'driver' => $driver->name()]);
                 $document = $driver->convert($source, $options);
+                $this->emitProgress($options, [
+                    'stage' => 'done',
+                    'driver' => $driver->name(),
+                    'blocks' => count($document->body()),
+                ]);
 
                 if (!$document->isEmpty()) {
                     return $document;
@@ -143,6 +149,16 @@ final class Converter
         };
 
         return $document;
+    }
+
+    /**
+     * @param array<string,mixed> $event
+     */
+    private function emitProgress(ConvertOptions $options, array $event): void
+    {
+        if (is_callable($options->progress)) {
+            ($options->progress)($event);
+        }
     }
 
     /**

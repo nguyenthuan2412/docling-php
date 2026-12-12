@@ -179,6 +179,7 @@ ConvertOptions::make()
     ->withWorkers(8)                               // page-level parallelism
     ->withParallel(ConvertOptions::PARALLEL_SWOOLE) // auto | swoole | pcntl | serial
     ->withDevice(ConvertOptions::DEVICE_AUTO)       // auto | cpu | cuda | mps (ML driver only)
+    ->withProgress(fn (array $event) => true)       // per-page events; return false to cancel
     ->withExtra(['password' => 'secret']);          // backend-specific passthrough
 ```
 
@@ -222,7 +223,7 @@ php vendor/bin/docling setup --yes
 
 Helpers: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `toLatex()`, `pageCount()`, `pages()`, `tables()[n]->toRecords()`, `tables()[n]->toCsv()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `saveLatex()`, `chunks()`, `DoclingDocument::fromArray()`.
 
-The JSON also carries a `pages` map (size, optional image) and `groups` (section tree) when they are available; both are read back by `fromArray()`. `addKeyValue()` / `addFormItem()` populate `key_value_items` / `form_items`, which are exported in every format and included in chunks.
+The JSON also carries a `pages` map (size, optional image), `groups` (section tree with `parent` links), `furniture` (stripped running headers/footers), and `key_value_items` / `form_items` (via `addKeyValue()` / `addFormItem()`) when present. All are read back by `fromArray()`, exported in every format, and included in chunks.
 
 Each text item may carry `prov` (`page_no`, `bbox` `{l,t,r,b,coord_origin}`, `charspan`) and an optional `confidence` (OCR mean). Items produced by the poppler PDF path get a real bounding box; other readers emit page numbers only.
 
@@ -240,7 +241,11 @@ foreach ($document->chunks(1500, 150) as $chunk) {
 }
 ```
 
-Pure PHP, no tokeniser: `maxChars` is a character budget (~4 chars/token for English). Oversized blocks split on sentence boundaries when possible (falling back to word boundaries), and `minChars` merges tiny trailing chunks into the previous one.
+Pure PHP, no tokeniser by default: `maxChars` is a character budget (~4 chars/token for English). Oversized blocks split on sentence boundaries when possible (falling back to word boundaries), and `minChars` merges tiny trailing chunks into the previous one. Pass a fourth argument to make the budget token-aware:
+
+```php
+$document->chunks(400, 0, 50, fn (string $t) => count(preg_split('/\s+/', trim($t)) ?: []));
+```
 
 ## Safety limits
 

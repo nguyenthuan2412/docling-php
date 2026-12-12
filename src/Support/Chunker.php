@@ -30,6 +30,9 @@ final class Chunker
 
     private int $minChars;
 
+    /** @var callable|null custom length (e.g. token counter) */
+    private $measure;
+
     /** @var list<array{text:string,page:?int,pages:list<int>,headings:list<string>,refs:list<string>}> */
     private array $chunks = [];
 
@@ -44,11 +47,12 @@ final class Chunker
     /** @var array<int,string> */
     private array $headings = [];
 
-    public function __construct(int $maxChars = 2000, int $overlap = 0, int $minChars = 0)
+    public function __construct(int $maxChars = 2000, int $overlap = 0, int $minChars = 0, ?callable $measure = null)
     {
         $this->maxChars = max(1, $maxChars);
         $this->overlap = max(0, min($overlap, intdiv($this->maxChars, 2)));
         $this->minChars = max(0, min($minChars, $this->maxChars));
+        $this->measure = $measure;
     }
 
     /**
@@ -170,7 +174,7 @@ final class Chunker
 
     private function append(string $segment): void
     {
-        if ($this->buffer !== '' && mb_strlen($this->buffer . "\n" . $segment) > $this->maxChars) {
+        if ($this->buffer !== '' && $this->length($this->buffer . "\n" . $segment) > $this->maxChars) {
             $tail = $this->overlap > 0 ? mb_substr($this->buffer, -$this->overlap) : '';
             $this->flush();
             $this->buffer = $tail;
@@ -184,36 +188,18 @@ final class Chunker
      */
     private function split(string $piece): array
     {
-        if (mb_strlen($piece) <= $this->maxChars) {
+        if ($this->length($piece) <= $this->maxChars) {
             return [$piece];
         }
 
         $segments = [];
         $remaining = $piece;
 
-        while (mb_strlen($remaining) > $this->maxChars) {
-            $window = mb_substr($remaining, 0, $this->maxChars);
-            $cut = $this->maxChars;
-            $sentenceCut = null;
+        while ($this->length($remaining) > $this->maxChars) {
+            $cut = $this->cut($remaining);
 
-            foreach (['. ', '! ', '? ', '; ', ': ', "\n"] as $needle) {
-                $position = mb_strrpos($window, $needle);
-
-                if ($position !== false && $position >= intdiv($this->maxChars, 2)
-                    && ($sentenceCut === null || $position > $sentenceCut)
-                ) {
-                    $sentenceCut = $position + 1;
-                }
-            }
-
-            if ($sentenceCut !== null) {
-                $cut = $sentenceCut;
-            } else {
-                $lastSpace = mb_strrpos($window, ' ');
-
-                if ($lastSpace !== false && $lastSpace >= intdiv($this->maxChars, 2)) {
-                    $cut = $lastSpace;
-                }
+            if ($cut < 1) {
+                $cut = 1;
             }
 
             $segments[] = mb_substr($remaining, 0, $cut);
@@ -225,6 +211,72 @@ final class Chunker
         }
 
         return $segments;
+    }
+
+    private function length(string $text): int
+    {
+        if ($this->measure !== null) {
+            return max(0, (int) ($this->measure)($text));
+        }
+
+        return mb_strlen($text);
+    }
+
+    /**
+     * Largest prefix that fits the budget (character or token based),
+     * snapped back to a sentence/word boundary when possible.
+     */
+    private function cut(string $text): int
+    {
+        if ($this->measure === null) {
+            $window = mb_substr($text, 0, $this->maxChars);
+
+            return $this->boundaryCut($window, $this->maxChars);
+        }
+
+        $low = 1;
+        $high = mb_strlen($text);
+        $best = 1;
+
+        while ($low <= $high) {
+            $middle = intdiv($low + $high, 2);
+
+            if ($this->length(mb_substr($text, 0, $middle)) <= $this->maxChars) {
+                $best = $middle;
+                $low = $middle + 1;
+            } else {
+                $high = $middle - 1;
+            }
+        }
+
+        return $this->boundaryCut(mb_substr($text, 0, $best), $best);
+    }
+
+    private function boundaryCut(string $window, int $maxChars): int
+    {
+        $sentenceCut = null;
+
+        foreach (['. ', '! ', '? ', '; ', ': ', "\n"] as $needle) {
+            $position = mb_strrpos($window, $needle);
+
+            if ($position !== false && $position >= intdiv($maxChars, 2)
+                && ($sentenceCut === null || $position + 1 > $sentenceCut)
+            ) {
+                $sentenceCut = $position + 1;
+            }
+        }
+
+        if ($sentenceCut !== null) {
+            return $sentenceCut;
+        }
+
+        $lastSpace = mb_strrpos($window, ' ');
+
+        if ($lastSpace !== false && $lastSpace >= intdiv($maxChars, 2)) {
+            return $lastSpace;
+        }
+
+        return $maxChars;
     }
 
     private function flush(): void
@@ -270,7 +322,7 @@ final class Chunker
             $last = count($merged) - 1;
 
             if ($last >= 0
-                && mb_strlen($chunk['text']) < $this->minChars
+                && $this->length($chunk['text']) < $this->minChars
                 && $merged[$last]['headings'] === $chunk['headings']
             ) {
                 $merged[$last]['text'] .= "\n\n" . $chunk['text'];
