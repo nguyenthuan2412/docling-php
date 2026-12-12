@@ -22,6 +22,7 @@ final class Setup
     public const CAPABILITIES = [
         'pdf' => ['pdftohtml', 'higher fidelity PDF layout + font metrics (poppler)'],
         'ocr' => ['tesseract', 'OCR for images and scanned PDFs'],
+        'ocr-langs' => ['vie', 'tesseract language data (Vietnamese and others)'],
         'doc' => ['antiword', 'legacy binary .doc (Word 97)'],
     ];
 
@@ -33,7 +34,9 @@ final class Setup
         $status = [];
 
         foreach (self::CAPABILITIES as $name => [$binary]) {
-            $status[$name] = Process::available($binary);
+            $status[$name] = $name === 'ocr-langs'
+                ? in_array('vie', Ocr::installed(), true)
+                : Process::available($binary);
         }
 
         return $status;
@@ -58,16 +61,16 @@ final class Setup
     {
         $map = [
             // Linux
-            'apt' => ['pdf' => 'poppler-utils', 'ocr' => 'tesseract-ocr', 'doc' => 'antiword'],
-            'dnf' => ['pdf' => 'poppler-utils', 'ocr' => 'tesseract', 'doc' => 'antiword'],
-            'pacman' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'doc' => 'antiword'],
-            'apk' => ['pdf' => 'poppler-utils', 'ocr' => 'tesseract-ocr', 'doc' => 'antiword'],
-            'zypper' => ['pdf' => 'poppler-tools', 'ocr' => 'tesseract-ocr', 'doc' => 'antiword'],
+            'apt' => ['pdf' => 'poppler-utils', 'ocr' => 'tesseract-ocr', 'ocr-langs' => 'tesseract-ocr-all', 'doc' => 'antiword'],
+            'dnf' => ['pdf' => 'poppler-utils', 'ocr' => 'tesseract', 'ocr-langs' => 'tesseract-langpack-vie', 'doc' => 'antiword'],
+            'pacman' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'ocr-langs' => 'tesseract-data-vie', 'doc' => 'antiword'],
+            'apk' => ['pdf' => 'poppler-utils', 'ocr' => 'tesseract-ocr', 'ocr-langs' => 'tesseract-ocr-data-vie', 'doc' => 'antiword'],
+            'zypper' => ['pdf' => 'poppler-tools', 'ocr' => 'tesseract-ocr', 'ocr-langs' => 'tesseract-ocr-vie', 'doc' => 'antiword'],
             // macOS
-            'brew' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'doc' => 'antiword'],
+            'brew' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'ocr-langs' => 'tesseract-lang', 'doc' => 'antiword'],
             // Windows
-            'choco' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'doc' => ''],
-            'scoop' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'doc' => ''],
+            'choco' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'ocr-langs' => '', 'doc' => ''],
+            'scoop' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'ocr-langs' => '', 'doc' => ''],
         ];
 
         $manager = self::packageManager();
@@ -163,10 +166,10 @@ final class Setup
             '',
             '  macOS (Homebrew):',
             '    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"',
-            '    brew install poppler tesseract antiword',
+            '    brew install poppler tesseract tesseract-lang antiword',
             '',
             '  Debian / Ubuntu:',
-            '    sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr antiword',
+            '    sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr tesseract-ocr-all antiword',
             '',
             '  Fedora / RHEL:',
             '    sudo dnf install -y poppler-utils tesseract antiword',

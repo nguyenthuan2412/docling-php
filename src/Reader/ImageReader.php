@@ -10,6 +10,7 @@ use DoclingPhp\DoclingDocument;
 use DoclingPhp\Document\TextItem;
 use DoclingPhp\Exception\ConversionException;
 use DoclingPhp\Support\Mime;
+use DoclingPhp\Support\Ocr;
 use DoclingPhp\Support\Process;
 
 /**
@@ -33,9 +34,9 @@ final class ImageReader implements ReaderInterface
 
     public function read(string $path, DoclingDocument $doc, ConvertOptions $options): void
     {
-        if (!Process::available('tesseract')) {
+        if (!Ocr::available()) {
             throw new ConversionException(
-                'tesseract is required for image OCR. Install it ("brew install tesseract" / "apt install tesseract-ocr").'
+                'tesseract is required for image OCR - run "php vendor/bin/docling setup --yes".'
             );
         }
 
@@ -45,14 +46,10 @@ final class ImageReader implements ReaderInterface
             throw new ConversionException(sprintf('File not found: %s', $path));
         }
 
-        $command = [Process::which('tesseract'), $real, 'stdout'];
-
-        if (isset($options->extra['ocr_lang'])) {
-            $command[] = '-l';
-            $command[] = (string) $options->extra['ocr_lang'];
-        }
-
-        $text = Process::run($command, null, $options->timeout);
+        // Language is detected from the page itself (OSD script -> candidate
+        // languages -> probe -> diacritic/stopword scoring), so Vietnamese,
+        // Cyrillic, Arabic, CJK … are not silently OCR-ed as English.
+        $text = Ocr::read($real, $options->extra, $options->timeout);
         $paragraphs = preg_split('/\n\s*\n/u', trim($text)) ?: [];
 
         foreach ($paragraphs as $paragraph) {

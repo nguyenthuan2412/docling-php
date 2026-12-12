@@ -154,7 +154,43 @@ jobs:
       - name: Doctor
         run: php bin/docling doctor
 
-  # 3. The clean-room Docker image used by the README.
+  # 3. Multilingual: Unicode round-trip for 16 languages, plus OCR in every
+  #    language tesseract has a model for.
+  i18n:
+    name: i18n + OCR language matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip, dom, xmlreader, mbstring, gd
+          coverage: none
+          tools: composer:v2
+
+      - name: Install tesseract with every language + fonts for each script
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            tesseract-ocr tesseract-ocr-all \
+            fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-extra fonts-sil-padauk
+
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Report the OCR setup
+        run: |
+          tesseract --version | head -2
+          echo "languages: $(tesseract --list-langs 2>/dev/null | tail -n +2 | wc -l)"
+          php bin/docling doctor
+
+      - name: Unicode round-trip (16 languages x docx/html/md/csv)
+        run: php tests/i18n.php
+
+  # 4. The clean-room Docker image used by the README.
   docker-clean-room:
     name: docker clean room (php:8.3-cli)
     runs-on: ubuntu-latest

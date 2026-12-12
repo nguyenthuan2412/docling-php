@@ -107,6 +107,31 @@ $document = Converter::make($options)->convert('document.pdf');
 
 A clean `php:8.3-cli` container (no poppler, no tesseract) converts **19 of 25 fixtures**, including a 500-page PDF in 672 ms; the rest are OCR-only and say exactly which tool to install.
 
+## Languages
+
+OCR does not assume English. For each page it:
+
+1. reads the script with tesseract OSD,
+2. narrows the installed models to that script (Cyrillic → `rus`/`ukr`, Han → `chi_sim`/`chi_tra`/`jpn`, …) and adds `vie` + `eng` when present,
+3. OCRs the page once per candidate and keeps the highest **mean word confidence** from tesseract's TSV output.
+
+Measured on a Vietnamese CV: `vie 85.5` beat `eng 75.6`, `ukr 42.5`, `rus 37.3` — while OSD's own guess ("Cyrillic", confidence 0.56) was wrong, which is why it is never trusted alone.
+
+```php
+ConvertOptions::make()->withExtra(['ocr_lang' => 'vie+eng']);   // explicit
+ConvertOptions::make()->withExtra(['ocr_lang' => '*']);         // every installed model
+```
+
+```bash
+php vendor/bin/docling convert cv.jpg --ocr-lang=vie+eng
+DOCLING_OCR_LANG=deu+fra php vendor/bin/docling convert scan.pdf
+php vendor/bin/docling convert scan.pdf --tessdata=.tessdata   # project-local models
+```
+
+Language data is installed by tesseract: `php vendor/bin/docling setup --only=ocr-langs --yes` (`tesseract-ocr-all` on Debian/Ubuntu, `tesseract-lang` on macOS).
+
+Covered by [`tests/i18n.php`](tests/i18n.php): text round-trip for 16 languages through DOCX/HTML/Markdown/CSV, plus OCR for **22 languages** — `eng vie deu fra spa por ita pol ces tur hun rus ukr ell ara heb hin tha chi_sim chi_tra jpn kor`.
+
 ## How it works
 
 1. **Extract** — poppler (`pdftohtml -xml`) or `smalot/pdfparser` text matrices for PDF; `XMLReader` streaming for DOCX/PPTX/XLSX; DOM/XPath for HTML.

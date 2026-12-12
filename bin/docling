@@ -34,7 +34,7 @@ array_shift($argv);
 $flags = [];
 $inputs = [];
 
-$valueFlags = ['to', 'out', 'layout', 'serve', 'max-pages', 'n', 'workers', 'device', 'pages', 'parallel', 'only'];
+$valueFlags = ['to', 'out', 'layout', 'serve', 'max-pages', 'n', 'workers', 'device', 'pages', 'parallel', 'only', 'ocr-lang', 'tessdata', 'ocr-psm'];
 $count = count($argv);
 
 for ($index = 0; $index < $count; $index++) {
@@ -127,6 +127,24 @@ function optionsFromFlags(array $flags): ConvertOptions
 
     if (isset($flags['parallel'])) {
         $options = $options->withParallel((string) $flags['parallel']);
+    }
+
+    $extra = [];
+
+    if (isset($flags['ocr-lang'])) {
+        $extra['ocr_lang'] = (string) $flags['ocr-lang'];
+    }
+
+    if (isset($flags['tessdata'])) {
+        $extra['tessdata_dir'] = (string) $flags['tessdata'];
+    }
+
+    if (isset($flags['ocr-psm'])) {
+        $extra['ocr_psm'] = (int) $flags['ocr-psm'];
+    }
+
+    if ($extra !== []) {
+        $options = $options->withExtra($extra);
     }
 
     return $options;
@@ -278,7 +296,7 @@ switch ($command) {
             'pdftohtml' => DoclingPhp\Support\Process::which('pdftohtml') ?? 'MISSING (pdf)',
             'pdftotext' => DoclingPhp\Support\Process::which('pdftotext') ?? 'MISSING (pdf fallback)',
             'pdftoppm' => DoclingPhp\Support\Process::which('pdftoppm') ?? 'MISSING (pdf OCR)',
-            'tesseract' => DoclingPhp\Support\Process::which('tesseract') ?? 'MISSING (image OCR)',
+            'ocr' => DoclingPhp\Support\Ocr::summary(),
             'gpu' => DoclingPhp\Support\Device::summary(),
             'parallel' => DoclingPhp\Support\Parallel::resolve((string) (getenv('DOCLING_PARALLEL') ?: 'auto')),
             'docling-serve' => (string) (getenv('DOCLING_SERVE_URL') ?: 'not configured'),

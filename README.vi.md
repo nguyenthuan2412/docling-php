@@ -107,6 +107,31 @@ $document = Converter::make($options)->convert('tai-lieu.pdf');
 
 Trên container `php:8.3-cli` trắng (không poppler, không tesseract): convert được **19/25 fixture**, gồm PDF 500 trang trong 672 ms; phần còn lại là OCR và thông báo nói rõ cần cài gì.
 
+## Ngôn ngữ
+
+OCR **không mặc định tiếng Anh**. Với mỗi trang, thư viện:
+
+1. đọc script bằng OSD của tesseract,
+2. lọc các model đã cài theo script đó (Cyrillic → `rus`/`ukr`, Han → `chi_sim`/`chi_tra`/`jpn`, …) và thêm `vie` + `eng` nếu có,
+3. OCR thử từng ứng viên rồi giữ model có **mean word confidence** cao nhất (đọc từ TSV của tesseract).
+
+Đo trên CV tiếng Việt: `vie 85.5` thắng `eng 75.6`, `ukr 42.5`, `rus 37.3` — trong khi OSD đoán sai ("Cyrillic", confidence 0.56), nên không bao giờ tin OSD một mình.
+
+```php
+ConvertOptions::make()->withExtra(['ocr_lang' => 'vie+eng']);   // chỉ định rõ
+ConvertOptions::make()->withExtra(['ocr_lang' => '*']);         // dùng mọi model đã cài
+```
+
+```bash
+php vendor/bin/docling convert cv.jpg --ocr-lang=vie+eng
+DOCLING_OCR_LANG=deu+fra php vendor/bin/docling convert scan.pdf
+php vendor/bin/docling convert scan.pdf --tessdata=.tessdata   # model đặt trong project
+```
+
+Dữ liệu ngôn ngữ do tesseract cung cấp: `php vendor/bin/docling setup --only=ocr-langs --yes` (`tesseract-ocr-all` trên Debian/Ubuntu, `tesseract-lang` trên macOS).
+
+Được kiểm bằng [`tests/i18n.php`](tests/i18n.php): round-trip văn bản 16 ngôn ngữ qua DOCX/HTML/Markdown/CSV, và OCR cho **22 ngôn ngữ** — `eng vie deu fra spa por ita pol ces tur hun rus ukr ell ara heb hin tha chi_sim chi_tra jpn kor`.
+
 ## Cách hoạt động
 
 1. **Trích xuất** — poppler (`pdftohtml -xml`) hoặc text matrix của `smalot/pdfparser` cho PDF; `XMLReader` streaming cho DOCX/PPTX/XLSX; DOM/XPath cho HTML.

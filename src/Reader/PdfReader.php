@@ -13,6 +13,7 @@ use DoclingPhp\Layout\LayoutAnalyzer;
 use DoclingPhp\Layout\Line;
 use DoclingPhp\Support\AsyncExec;
 use DoclingPhp\Support\Mime;
+use DoclingPhp\Support\Ocr;
 use DoclingPhp\Support\Parallel;
 use DoclingPhp\Support\Process;
 
@@ -170,6 +171,27 @@ final class PdfReader implements ReaderInterface
             return;
         }
 
+        // Detect the language once from the first OCR page, then reuse it for
+        // every page (avoids a probe per page).
+        $language = 'eng';
+
+        try {
+            $probePrefix = (string) tempnam(sys_get_temp_dir(), 'docling-probe-');
+            @unlink($probePrefix);
+
+            Process::run([
+                $pdftoppm, '-f', (string) $targets[0], '-l', (string) $targets[0],
+                '-r', '200', '-gray', '-png', '-singlefile', $real, $probePrefix,
+            ], null, $options->timeout);
+
+            if (is_file($probePrefix . '.png')) {
+                $language = Ocr::languageForImage($probePrefix . '.png', $options->extra, $options->timeout);
+                @unlink($probePrefix . '.png');
+            }
+        } catch (ConversionException) {
+            // keep the default language
+        }
+
         $jobs = [];
 
         foreach ($targets as $pageNumber) {
@@ -192,7 +214,7 @@ final class PdfReader implements ReaderInterface
                     $pdftoppm, '-f', (string) $pageNumber, '-l', (string) $pageNumber,
                     '-r', '200', '-gray', '-png', '-singlefile', $real, $prefix,
                 ],
-                'argv' => [$tesseract, $prefix . '.png', 'stdout', '--psm', '3'],
+                'argv' => Ocr::command($prefix . '.png', $language, $options->extra),
             ];
         }
 
