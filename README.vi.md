@@ -214,7 +214,9 @@ php vendor/bin/docling setup --yes
 }
 ```
 
-Helper: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `pageCount()`, `tables()[n]->toRecords()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `chunks()`, `DoclingDocument::fromArray()`.
+Helper: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `toLatex()`, `pageCount()`, `pages()`, `tables()[n]->toRecords()`, `tables()[n]->toCsv()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `saveLatex()`, `chunks()`, `DoclingDocument::fromArray()`.
+
+JSON cũng có map `pages` (kích thước, ảnh tuỳ chọn) và `groups` (cây section) khi có; `fromArray()` đọc lại cả hai.
 
 Mỗi text item có thể mang `prov` (`page_no`, `bbox` `{l,t,r,b,coord_origin}`, `charspan`) và `confidence` (điểm OCR trung bình) tuỳ chọn. Item từ đường PDF poppler có bounding box thật; reader khác chỉ có số trang.
 
@@ -232,7 +234,20 @@ foreach ($document->chunks(1500, 150) as $chunk) {
 }
 ```
 
-Thuần PHP, không tokenizer: `maxChars` là ngân sách ký tự (~4 ký tự/token với tiếng Anh), block quá dài được cắt theo ranh giới từ.
+Thuần PHP, không tokenizer: `maxChars` là ngân sách ký tự (~4 ký tự/token với tiếng Anh). Block quá dài cắt theo ranh giới câu khi có thể (không thì theo ranh giới từ), và `minChars` gộp mẩu chunk cuối quá nhỏ vào chunk trước.
+
+## Giới hạn an toàn
+
+Đầu vào không tin cậy được chặn qua biến môi trường (đều tuỳ chọn):
+
+| Biến | Mặc định | Tác dụng |
+|---|---|---|
+| `DOCLING_MAX_BYTES` | 256 MiB | giới hạn file nội bộ / tải về |
+| `DOCLING_MAX_ZIP_ENTRIES` | 20000 | giới hạn số entry OOXML/ODF |
+| `DOCLING_MAX_UNCOMPRESSED_BYTES` | 512 MiB | chặn zip-bomb |
+| `DOCLING_ALLOW_PRIVATE` | tắt | cho phép tải URL private/loopback |
+
+URL phải là `http(s)` và phân giải ra địa chỉ công khai (chống SSRF). Header/footer lặp lại được lọc mặc định; tắt bằng `extra['keep_furniture' => true]`.
 
 ## Giới hạn (nói thẳng)
 
@@ -246,7 +261,7 @@ Thuần PHP, không tokenizer: `maxChars` là ngân sách ký tự (~4 ký tự/
 
 ```bash
 php tests/smoke.php                                     # 9 định dạng, tự sinh fixture, không cần mạng
-php tests/features.php                                  # export, chunking, provenance, ngôn ngữ (142 check)
+php tests/features.php                                  # export, chunking, provenance, pages/groups, hardening (186 check)
 php tests/gen_complex.php && php tests/bench_complex.php # fixture khó + assertion chất lượng
 php tests/compare.php                                    # so sánh trực tiếp với python docling
 docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm docling-php-cleanroom

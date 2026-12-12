@@ -86,6 +86,36 @@ final class TableItem
     }
 
     /**
+     * RFC-4180 style CSV of the table (quotes doubled, cells quoted when needed).
+     */
+    public function toCsv(string $delimiter = ','): string
+    {
+        $lines = [];
+
+        foreach ($this->grid as $row) {
+            $cells = [];
+
+            foreach ($row as $cell) {
+                $value = trim($cell['t'] ?? '');
+
+                if (str_contains($value, $delimiter)
+                    || str_contains($value, '"')
+                    || str_contains($value, "\n")
+                    || str_contains($value, "\r")
+                ) {
+                    $value = '"' . str_replace('"', '""', $value) . '"';
+                }
+
+                $cells[] = $value;
+            }
+
+            $lines[] = implode($delimiter, $cells);
+        }
+
+        return implode("\n", $lines) . ($lines === [] ? '' : "\n");
+    }
+
+    /**
      * @return array<string,mixed>
      */
     public function toArray(): array

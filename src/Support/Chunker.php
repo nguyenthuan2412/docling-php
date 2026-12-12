@@ -28,6 +28,8 @@ final class Chunker
 
     private int $overlap;
 
+    private int $minChars;
+
     /** @var list<array{text:string,page:?int,pages:list<int>,headings:list<string>,refs:list<string>}> */
     private array $chunks = [];
 
@@ -42,10 +44,11 @@ final class Chunker
     /** @var array<int,string> */
     private array $headings = [];
 
-    public function __construct(int $maxChars = 2000, int $overlap = 0)
+    public function __construct(int $maxChars = 2000, int $overlap = 0, int $minChars = 0)
     {
         $this->maxChars = max(1, $maxChars);
         $this->overlap = max(0, min($overlap, intdiv($this->maxChars, 2)));
+        $this->minChars = max(0, min($minChars, $this->maxChars));
     }
 
     /**
@@ -85,6 +88,7 @@ final class Chunker
         }
 
         $this->flush();
+        $this->mergeSmall();
 
         return $this->chunks;
     }
@@ -174,10 +178,26 @@ final class Chunker
         while (mb_strlen($remaining) > $this->maxChars) {
             $window = mb_substr($remaining, 0, $this->maxChars);
             $cut = $this->maxChars;
-            $lastSpace = mb_strrpos($window, ' ');
+            $sentenceCut = null;
 
-            if ($lastSpace !== false && $lastSpace >= intdiv($this->maxChars, 2)) {
-                $cut = $lastSpace;
+            foreach (['. ', '! ', '? ', '; ', ': ', "\n"] as $needle) {
+                $position = mb_strrpos($window, $needle);
+
+                if ($position !== false && $position >= intdiv($this->maxChars, 2)
+                    && ($sentenceCut === null || $position > $sentenceCut)
+                ) {
+                    $sentenceCut = $position + 1;
+                }
+            }
+
+            if ($sentenceCut !== null) {
+                $cut = $sentenceCut;
+            } else {
+                $lastSpace = mb_strrpos($window, ' ');
+
+                if ($lastSpace !== false && $lastSpace >= intdiv($this->maxChars, 2)) {
+                    $cut = $lastSpace;
+                }
             }
 
             $segments[] = mb_substr($remaining, 0, $cut);
@@ -216,6 +236,39 @@ final class Chunker
 
         $this->pages = [];
         $this->refs = [];
+    }
+
+    /**
+     * Merge trailing fragments shorter than minChars into the previous chunk
+     * when they share the same heading context.
+     */
+    private function mergeSmall(): void
+    {
+        if ($this->minChars <= 0 || count($this->chunks) < 2) {
+            return;
+        }
+
+        $merged = [];
+
+        foreach ($this->chunks as $chunk) {
+            $last = count($merged) - 1;
+
+            if ($last >= 0
+                && mb_strlen($chunk['text']) < $this->minChars
+                && $merged[$last]['headings'] === $chunk['headings']
+            ) {
+                $merged[$last]['text'] .= "\n\n" . $chunk['text'];
+                $merged[$last]['pages'] = array_values(array_unique(array_merge($merged[$last]['pages'], $chunk['pages'])));
+                $merged[$last]['refs'] = array_values(array_unique(array_merge($merged[$last]['refs'], $chunk['refs'])));
+                $merged[$last]['page'] = $merged[$last]['pages'][0] ?? $merged[$last]['page'];
+
+                continue;
+            }
+
+            $merged[] = $chunk;
+        }
+
+        $this->chunks = $merged;
     }
 
     private function reset(): void

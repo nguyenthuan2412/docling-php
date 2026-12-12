@@ -10,6 +10,7 @@ use DoclingPhp\DoclingDocument;
 use DoclingPhp\Document\TextItem;
 use DoclingPhp\Exception\ConversionException;
 use DoclingPhp\Support\Mime;
+use DoclingPhp\Support\Zip;
 use XMLReader;
 
 /**
@@ -39,6 +40,8 @@ final class DocxReader implements ReaderInterface
         if ($real === false) {
             throw new ConversionException(sprintf('File not found: %s', $path));
         }
+
+        Zip::assertSafe($real);
 
         $reader = new XMLReader();
         $uri = 'zip://' . $real . '#word/document.xml';

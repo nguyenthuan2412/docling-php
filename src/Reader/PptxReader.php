@@ -10,6 +10,7 @@ use DoclingPhp\DoclingDocument;
 use DoclingPhp\Document\TextItem;
 use DoclingPhp\Exception\ConversionException;
 use DoclingPhp\Support\Mime;
+use DoclingPhp\Support\Zip;
 use XMLReader;
 use ZipArchive;
 
@@ -40,6 +41,8 @@ final class PptxReader implements ReaderInterface
         if ($real === false) {
             throw new ConversionException(sprintf('File not found: %s', $path));
         }
+
+        Zip::assertSafe($real);
 
         $zip = new ZipArchive();
 

@@ -36,6 +36,9 @@ final class DoclingDocument
     /** @var list<array{0:string,1:int}> reading order: [collection, index] */
     private array $body = [];
 
+    /** @var array<int,array{page_no:int,size?:array{width:float,height:float},image?:string}> */
+    private array $pages = [];
+
     /** @var array<string,mixed> */
     private array $meta = [];
 
@@ -163,6 +166,38 @@ final class DoclingDocument
     public function body(): array
     {
         return $this->body;
+    }
+
+    /**
+     * Record page geometry (and optional rendered-image URI).
+     */
+    public function addPage(int $number, float $width = 0.0, float $height = 0.0, ?string $image = null): self
+    {
+        if ($number <= 0) {
+            return $this;
+        }
+
+        $page = ['page_no' => $number];
+
+        if ($width > 0 && $height > 0) {
+            $page['size'] = ['width' => round($width, 2), 'height' => round($height, 2)];
+        }
+
+        if ($image !== null && $image !== '') {
+            $page['image'] = $image;
+        }
+
+        $this->pages[$number] = $page;
+
+        return $this;
+    }
+
+    /**
+     * @return array<int,array{page_no:int,size?:array{width:float,height:float},image?:string}>
+     */
+    public function pages(): array
+    {
+        return $this->pages;
     }
 
     public function isEmpty(): bool
@@ -559,9 +594,9 @@ final class DoclingDocument
      *
      * @return list<array{text:string,page:?int,pages:list<int>,headings:list<string>,refs:list<string>}>
      */
-    public function chunks(int $maxChars = 2000, int $overlap = 0): array
+    public function chunks(int $maxChars = 2000, int $overlap = 0, int $minChars = 0): array
     {
-        return (new \DoclingPhp\Support\Chunker($maxChars, $overlap))->chunk($this);
+        return (new \DoclingPhp\Support\Chunker($maxChars, $overlap, $minChars))->chunk($this);
     }
 
     /**
@@ -599,6 +634,209 @@ final class DoclingDocument
     }
 
     /**
+     * Section groups derived from headings: each heading opens a group whose
+     * children are the body refs until the next heading of same/higher level.
+     * Mirrors docling's `groups` closely enough for navigation.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function buildGroups(): array
+    {
+        $groups = [];
+        /** @var list<array{index:int,level:int}> $stack */
+        $stack = [];
+
+        foreach ($this->body as [$collection, $index]) {
+            $ref = match ($collection) {
+                'texts' => $this->texts[$index]->selfRef,
+                'tables' => $this->tables[$index]->selfRef,
+                default => $this->pictures[$index]->selfRef,
+            };
+
+            $isHeading = $collection === 'texts'
+                && ($this->texts[$index]->label === TextItem::LABEL_TITLE
+                    || $this->texts[$index]->label === TextItem::LABEL_SECTION);
+
+            if ($isHeading) {
+                $item = $this->texts[$index];
+                $level = max(1, min(6, $item->level > 0 ? $item->level : 1));
+
+                while ($stack !== [] && $stack[count($stack) - 1]['level'] >= $level) {
+                    array_pop($stack);
+                }
+
+                foreach ($stack as $open) {
+                    $groups[$open['index']]['children'][] = $ref;
+                }
+
+                $groups[] = [
+                    'self_ref' => '#/groups/' . count($groups),
+                    'label' => 'section',
+                    'name' => $item->text,
+                    'level' => $level,
+                    'children' => [],
+                ];
+                $stack[] = ['index' => count($groups) - 1, 'level' => $level];
+
+                continue;
+            }
+
+            foreach ($stack as $open) {
+                $groups[$open['index']]['children'][] = $ref;
+            }
+        }
+
+        return $groups;
+    }
+
+    /**
+     * LaTeX export (article class, GraphicX for figures).
+     */
+    public function toLatex(): string
+    {
+        $parts = [];
+        $list = [];
+
+        $flushList = function () use (&$list, &$parts): void {
+            if ($list === []) {
+                return;
+            }
+
+            $items = array_map(
+                static fn (string $text): string => '  \\item ' . self::escapeLatex($text),
+                $list
+            );
+            $parts[] = "\\begin{itemize}\n" . implode("\n", $items) . "\n\\end{itemize}";
+            $list = [];
+        };
+
+        foreach ($this->body as [$collection, $index]) {
+            if ($collection === 'texts') {
+                $item = $this->texts[$index];
+
+                if ($item->label === TextItem::LABEL_LIST) {
+                    $list[] = trim($item->text);
+                    continue;
+                }
+
+                $flushList();
+                $parts[] = $this->renderTextLatex($item);
+            } elseif ($collection === 'tables') {
+                $flushList();
+                $parts[] = $this->renderTableLatex($this->tables[$index]);
+            } else {
+                $flushList();
+                $parts[] = $this->renderPictureLatex($this->pictures[$index]);
+            }
+        }
+
+        $flushList();
+
+        $body = implode("\n\n", array_filter($parts, static fn (string $part): bool => $part !== ''));
+
+        return "\\documentclass{article}\n\\usepackage[utf8]{inputenc}\n\\usepackage{graphicx}\n"
+            . "\\usepackage{hyperref}\n\\begin{document}\n\n" . $body . "\n\n\\end{document}\n";
+    }
+
+    public function saveLatex(string $path): void
+    {
+        if (file_put_contents($path, $this->toLatex()) === false) {
+            throw new Exception\ConversionException(sprintf('Cannot write "%s".', $path));
+        }
+    }
+
+    private function renderTextLatex(TextItem $item): string
+    {
+        $text = trim($item->text);
+
+        if ($text === '') {
+            return '';
+        }
+
+        switch ($item->label) {
+            case TextItem::LABEL_TITLE:
+            case TextItem::LABEL_SECTION:
+                $level = max(1, $item->level > 0 ? $item->level : 1);
+
+                if ($item->label === TextItem::LABEL_SECTION) {
+                    $level++;
+                }
+
+                $level = min(4, $level);
+                $command = $level <= 1 ? 'section' : ($level === 2 ? 'subsection' : ($level === 3 ? 'subsubsection' : 'paragraph'));
+
+                return '\\' . $command . '{' . self::escapeLatex($text) . '}';
+
+            case TextItem::LABEL_CODE:
+                return "\\begin{verbatim}\n" . $item->text . "\n\\end{verbatim}";
+
+            case TextItem::LABEL_FORMULA:
+                return '\\[' . $text . '\\]';
+
+            case TextItem::LABEL_CAPTION:
+                return '\\textit{' . self::escapeLatex($text) . '}';
+
+            default:
+                return self::escapeLatex($text);
+        }
+    }
+
+    private function renderTableLatex(TableItem $item): string
+    {
+        if ($item->isEmpty()) {
+            return '';
+        }
+
+        $columns = max(1, $item->numCols());
+        $rows = [];
+
+        foreach ($item->grid as $row) {
+            $cells = [];
+
+            for ($column = 0; $column < $columns; $column++) {
+                $cells[] = self::escapeLatex(trim($row[$column]['t'] ?? ''));
+            }
+
+            $rows[] = implode(' & ', $cells) . ' \\\\';
+        }
+
+        $table = "\\begin{tabular}{" . str_repeat('l', $columns) . "}\n"
+            . implode("\n", $rows) . "\n\\end{tabular}";
+
+        if ($item->captions !== []) {
+            return "\\begin{table}[h]\n\\centering\n" . $table
+                . "\n\\caption{" . self::escapeLatex(implode(' ', $item->captions)) . "}\n\\end{table}";
+        }
+
+        return $table;
+    }
+
+    private function renderPictureLatex(PictureItem $item): string
+    {
+        if ($item->uri === '') {
+            return '';
+        }
+
+        $figure = "\\begin{figure}[h]\n\\centering\n"
+            . '\\includegraphics[width=\\linewidth]{' . self::escapeLatex($item->uri) . '}';
+
+        if ($item->captions !== []) {
+            $figure .= "\n\\caption{" . self::escapeLatex(implode(' ', $item->captions)) . '}';
+        }
+
+        return $figure . "\n\\end{figure}";
+    }
+
+    private static function escapeLatex(string $value): string
+    {
+        return str_replace(
+            ['\\', '&', '%', '$', '#', '_', '{', '}', '~', '^'],
+            ['\\textbackslash{}', '\\&', '\\%', '\\$', '\\#', '\\_', '\\{', '\\}', '\\textasciitilde{}', '\\textasciicircum{}'],
+            $value
+        );
+    }
+
+    /**
      * @return array<string,mixed>
      */
     public function toArray(): array
@@ -629,6 +867,16 @@ final class DoclingDocument
             'tables' => array_map(static fn (TableItem $i): array => $i->toArray(), $this->tables),
             'pictures' => array_map(static fn (PictureItem $i): array => $i->toArray(), $this->pictures),
         ];
+
+        if ($this->pages !== []) {
+            $out['pages'] = $this->pages;
+        }
+
+        $groups = $this->buildGroups();
+
+        if ($groups !== []) {
+            $out['groups'] = $groups;
+        }
 
         if ($this->meta !== []) {
             $out['metadata'] = $this->meta;
@@ -664,6 +912,10 @@ final class DoclingDocument
                 'mimetype' => $this->mimetype,
             ], $flags) . ',');
 
+            if ($this->pages !== []) {
+                fwrite($handle, '"pages":' . json_encode((object) $this->pages, $flags) . ',');
+            }
+
             $children = [];
 
             foreach ($this->body as [$collection, $index]) {
@@ -681,6 +933,12 @@ final class DoclingDocument
             $this->streamCollection($handle, 'tables', $this->tables, $flags);
             fwrite($handle, ',');
             $this->streamCollection($handle, 'pictures', $this->pictures, $flags);
+
+            $groups = $this->buildGroups();
+
+            if ($groups !== []) {
+                fwrite($handle, ',"groups":' . json_encode($groups, $flags));
+            }
 
             if ($this->meta !== []) {
                 fwrite($handle, ',"metadata":' . json_encode($this->meta, $flags));
@@ -735,6 +993,19 @@ final class DoclingDocument
 
         if (isset($data['metadata']) && is_array($data['metadata'])) {
             $doc->meta = $data['metadata'];
+        }
+
+        foreach ($data['pages'] ?? [] as $key => $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+
+            $doc->addPage(
+                (int) ($row['page_no'] ?? (is_int($key) ? $key : 0)),
+                (float) ($row['size']['width'] ?? 0.0),
+                (float) ($row['size']['height'] ?? 0.0),
+                isset($row['image']) ? (string) $row['image'] : null
+            );
         }
 
         $refs = [];

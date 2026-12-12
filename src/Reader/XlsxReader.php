@@ -10,6 +10,7 @@ use DoclingPhp\DoclingDocument;
 use DoclingPhp\Document\TextItem;
 use DoclingPhp\Exception\ConversionException;
 use DoclingPhp\Support\Mime;
+use DoclingPhp\Support\Zip;
 use SimpleXMLElement;
 use XMLReader;
 use ZipArchive;
@@ -46,6 +47,8 @@ final class XlsxReader implements ReaderInterface
         if ($real === false) {
             throw new ConversionException(sprintf('File not found: %s', $path));
         }
+
+        Zip::assertSafe($real);
 
         $sharedStrings = $this->readSharedStrings($real);
         $sheets = $this->readSheetMap($real);

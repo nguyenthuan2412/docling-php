@@ -94,6 +94,8 @@ final class PdfReader implements ReaderInterface
                 foreach ($parser->pages($file) as $page) {
                     $needsOcr = $page->textLength() < 20 && $options->ocr && $this->ocrAvailable();
 
+                    $doc->addPage($page->number, $page->width, $page->height);
+
                     $pages[$page->number] = [
                         'ocr' => $needsOcr,
                         'blocks' => $needsOcr ? [] : $analyzer->analyze($page->lines, $page->width),
@@ -107,6 +109,10 @@ final class PdfReader implements ReaderInterface
             foreach ($files as $file) {
                 @unlink($file);
             }
+        }
+
+        if (!($options->extra['keep_furniture'] ?? false)) {
+            $this->stripFurniture($pages);
         }
 
         $this->runOcr($pages, $real, $options);
@@ -141,6 +147,94 @@ final class PdfReader implements ReaderInterface
         if ($blocks === 0) {
             throw new ConversionException('PDF produced no extractable content (scanned document? enable OCR).');
         }
+    }
+
+    /**
+     * Drop repeated short blocks at the top and bottom of pages (running
+     * headers, footers, "Page N"). Positional + frequency based; opt out with
+     * extra['keep_furniture'] = true.
+     *
+     * @param array<int,array{ocr:bool,blocks:list<array<string,mixed>>}> $pages
+     */
+    private function stripFurniture(array &$pages): void
+    {
+        $count = count($pages);
+
+        if ($count < 3) {
+            return;
+        }
+
+        $threshold = max(2, (int) ceil($count / 2));
+        $seen = [];
+
+        foreach ($pages as $page) {
+            $blocks = $page['blocks'];
+
+            if (count($blocks) < 2) {
+                continue;
+            }
+
+            foreach ([0, count($blocks) - 1] as $position) {
+                $key = $this->furnitureKey($blocks[$position] ?? null);
+
+                if ($key !== null) {
+                    $seen[$key] = ($seen[$key] ?? 0) + 1;
+                }
+            }
+        }
+
+        $furniture = [];
+
+        foreach ($seen as $key => $occurrences) {
+            if ($occurrences >= $threshold) {
+                $furniture[$key] = true;
+            }
+        }
+
+        if ($furniture === []) {
+            return;
+        }
+
+        foreach ($pages as $number => $page) {
+            $blocks = $page['blocks'];
+
+            if (count($blocks) < 2) {
+                continue;
+            }
+
+            while ($blocks !== [] && isset($furniture[$this->furnitureKey($blocks[0]) ?? ''])) {
+                array_shift($blocks);
+            }
+
+            while ($blocks !== [] && isset($furniture[$this->furnitureKey($blocks[count($blocks) - 1]) ?? ''])) {
+                array_pop($blocks);
+            }
+
+            $pages[$number]['blocks'] = $blocks;
+        }
+    }
+
+    /**
+     * Normalised signature of a short text block; digits collapse so "Page 1"
+     * and "Page 2" share a key.
+     *
+     * @param array<string,mixed>|null $block
+     */
+    private function furnitureKey($block): ?string
+    {
+        if (!is_array($block) || ($block['type'] ?? '') !== 'text') {
+            return null;
+        }
+
+        $text = (string) ($block['text'] ?? '');
+
+        if ($text === '' || mb_strlen($text) > 120) {
+            return null;
+        }
+
+        $text = (string) preg_replace('/\s+/u', ' ', trim($text));
+
+        return (string) preg_replace('/\d+/u', '#', mb_strtolower($text));
     }
 
     /**

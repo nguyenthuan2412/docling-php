@@ -214,7 +214,9 @@ php vendor/bin/docling setup --yes
 }
 ```
 
-Helpers: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `pageCount()`, `tables()[n]->toRecords()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `chunks()`, `DoclingDocument::fromArray()`.
+Helpers: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `toLatex()`, `pageCount()`, `pages()`, `tables()[n]->toRecords()`, `tables()[n]->toCsv()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `saveLatex()`, `chunks()`, `DoclingDocument::fromArray()`.
+
+The JSON also carries a `pages` map (size, optional image) and `groups` (section tree) when they are available; both are read back by `fromArray()`.
 
 Each text item may carry `prov` (`page_no`, `bbox` `{l,t,r,b,coord_origin}`, `charspan`) and an optional `confidence` (OCR mean). Items produced by the poppler PDF path get a real bounding box; other readers emit page numbers only.
 
@@ -232,7 +234,20 @@ foreach ($document->chunks(1500, 150) as $chunk) {
 }
 ```
 
-Pure PHP, no tokeniser: `maxChars` is a character budget (~4 chars/token for English) and oversized blocks split on word boundaries.
+Pure PHP, no tokeniser: `maxChars` is a character budget (~4 chars/token for English). Oversized blocks split on sentence boundaries when possible (falling back to word boundaries), and `minChars` merges tiny trailing chunks into the previous one.
+
+## Safety limits
+
+Untrusted input is bounded through environment variables (all optional):
+
+| Variable | Default | Effect |
+|---|---|---|
+| `DOCLING_MAX_BYTES` | 256 MiB | local file / download size cap |
+| `DOCLING_MAX_ZIP_ENTRIES` | 20000 | OOXML/ODF entry-count cap |
+| `DOCLING_MAX_UNCOMPRESSED_BYTES` | 512 MiB | zip-bomb expansion cap |
+| `DOCLING_ALLOW_PRIVATE` | off | allow private/loopback URL downloads |
+
+URL inputs must be `http(s)` and resolve to a public address (SSRF guard). Repeated running headers/footers are stripped by default; disable with `extra['keep_furniture' => true]`.
 
 ## Limitations
 
@@ -246,7 +261,7 @@ Pure PHP, no tokeniser: `maxChars` is a character budget (~4 chars/token for Eng
 
 ```bash
 php tests/smoke.php                                     # 9 formats, self-generated fixtures, offline
-php tests/features.php                                  # exports, chunking, provenance, languages, 142 checks
+php tests/features.php                                  # exports, chunking, provenance, pages/groups, hardening, 186 checks
 php tests/gen_complex.php && php tests/bench_complex.php # hard fixtures + quality assertions
 php tests/compare.php                                    # head-to-head vs python docling
 docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm docling-php-cleanroom

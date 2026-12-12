@@ -76,6 +76,21 @@ final class NativePhpDriver implements DriverInterface
     public function convert(string $source, ?ConvertOptions $options = null): DoclingDocument
     {
         $options ??= ConvertOptions::make();
+
+        if (!Mime::isUrl($source) && is_file($source)) {
+            $limit = (int) (getenv('DOCLING_MAX_BYTES') ?: 268435456); // 256 MiB
+            $size = @filesize($source);
+
+            if ($size !== false && $size > $limit) {
+                throw new ConversionException(sprintf(
+                    'Refusing "%s": %d bytes exceeds the limit of %d (DOCLING_MAX_BYTES).',
+                    basename($source),
+                    $size,
+                    $limit
+                ));
+            }
+        }
+
         $temporary = null;
 
         if (Mime::isUrl($source)) {
@@ -124,6 +139,8 @@ final class NativePhpDriver implements DriverInterface
 
     private function download(string $url): string
     {
+        self::assertSafeUrl($url);
+
         $extension = Mime::extension($url);
         $temp = tempnam(sys_get_temp_dir(), 'docling-dl-');
 
@@ -159,6 +176,67 @@ final class NativePhpDriver implements DriverInterface
         fclose($input);
         fclose($out);
 
+        $limit = (int) (getenv('DOCLING_MAX_BYTES') ?: 268435456);
+        $size = @filesize($target);
+
+        if ($size !== false && $size > $limit) {
+            @unlink($target);
+
+            throw new ConversionException(sprintf(
+                'Refusing download: %d bytes exceeds the limit of %d (DOCLING_MAX_BYTES).',
+                $size,
+                $limit
+            ));
+        }
+
         return $target;
+    }
+
+    /**
+     * Refuse non-http(s) and private/loopback targets to avoid SSRF when a
+     * caller passes a user-supplied URL. Set DOCLING_ALLOW_PRIVATE=1 to opt out.
+     */
+    private static function assertSafeUrl(string $url): void
+    {
+        $parts = parse_url($url);
+
+        if (!is_array($parts) || !in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true)) {
+            throw new ConversionException('Only http(s) URLs are supported.');
+        }
+
+        if (getenv('DOCLING_ALLOW_PRIVATE')) {
+            return;
+        }
+
+        $host = strtolower((string) ($parts['host'] ?? ''));
+
+        if ($host === '') {
+            throw new ConversionException('URL has no host.');
+        }
+
+        $ips = [];
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            $ips[] = $host;
+        } else {
+            $resolved = gethostbynamel($host);
+
+            if (is_array($resolved)) {
+                $ips = $resolved;
+            }
+        }
+
+        if ($ips === []) {
+            throw new ConversionException(sprintf('Unable to resolve host "%s".', $host));
+        }
+
+        foreach ($ips as $ip) {
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                throw new ConversionException(sprintf(
+                    'Refusing to fetch private or loopback address "%s" (set DOCLING_ALLOW_PRIVATE=1 to override).',
+                    $ip
+                ));
+            }
+        }
     }
 }

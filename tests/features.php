@@ -38,11 +38,14 @@ spl_autoload_register(static function (string $class): void {
 use DoclingPhp\Converter;
 use DoclingPhp\ConvertOptions;
 use DoclingPhp\DoclingDocument;
+use DoclingPhp\Document\TableItem;
 use DoclingPhp\Document\TextItem;
 use DoclingPhp\Layout\LayoutAnalyzer;
 use DoclingPhp\Layout\Line;
 use DoclingPhp\Support\Chunker;
 use DoclingPhp\Support\LanguageDetector;
+use DoclingPhp\Support\Process;
+use DoclingPhp\Support\Zip;
 
 $tmp = __DIR__ . '/tmp/features';
 
@@ -143,6 +146,64 @@ function makeDocx(string $path): void
     $zip->addFromString('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
     $zip->addFromString('word/document.xml', $document);
     $zip->close();
+}
+
+/**
+ * Minimal, spec-valid multi-page PDF.
+ *
+ * @param list<list<array{0:int,1:string}>> $pages
+ */
+function fixturePdf(string $path, array $pages): void
+{
+    $kids = [];
+    $objects = [];
+    $next = 4;
+
+    foreach ($pages as $texts) {
+        $pageObject = $next++;
+        $contentObject = $next++;
+        $kids[] = $pageObject . ' 0 R';
+
+        $objects[$pageObject] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] '
+            . '/Resources << /Font << /F1 3 0 R >> >> /Contents ' . $contentObject . ' 0 R >>';
+
+        $content = '';
+        $y = 720;
+
+        foreach ($texts as [$size, $text]) {
+            $escaped = str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], $text);
+            $content .= sprintf("BT /F1 %d Tf 72 %d Td (%s) Tj ET\n", $size, $y, $escaped);
+            $y -= $size + 18;
+        }
+
+        $objects[$contentObject] = '<< /Length ' . strlen($content) . " >>\nstream\n" . $content . 'endstream';
+    }
+
+    $objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+    $objects[2] = '<< /Type /Pages /Kids [ ' . implode(' ', $kids) . ' ] /Count ' . count($pages) . ' >>';
+    $objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+
+    ksort($objects);
+
+    $pdf = "%PDF-1.4\n";
+    $offsets = [];
+
+    foreach ($objects as $number => $body) {
+        $offsets[$number] = strlen($pdf);
+        $pdf .= $number . " 0 obj\n" . $body . "\nendobj\n";
+    }
+
+    $startxref = strlen($pdf);
+    $size = max(array_keys($objects)) + 1;
+    $pdf .= "xref\n0 " . $size . "\n0000000000 65535 f \n";
+
+    for ($index = 1; $index < $size; $index++) {
+        $pdf .= sprintf("%010d 00000 n \n", $offsets[$index] ?? 0);
+    }
+
+    $pdf .= 'trailer' . "\n<< /Size " . $size . " /Root 1 0 R >>\nstartxref\n" . $startxref . "\n%%EOF\n";
+
+    file_put_contents($path, $pdf);
 }
 
 echo "docling-php feature & edge-case suite\n";
@@ -524,6 +585,198 @@ check(str_contains($chars->toDocTags(), 'Tiếng Việt có dấu'), 'edge: unic
 $quotes = new DoclingDocument('quotes');
 $quotes->addPicture('a"b.png', ['cap "quote"']);
 check(str_contains($quotes->toHtml(), 'alt="' . ent('cap "quote"') . '"'), 'edge: attribute quotes escaped');
+
+// ---------------------------------------------------------------------------
+section('Document pages + section groups');
+
+$paged = new DoclingDocument('paged');
+$paged->addPage(1, 612.0, 792.0);
+$paged->addPage(2, 595.0, 842.0, 'pages/2.png');
+$paged->addText('Root', TextItem::LABEL_TITLE, 1, 1);
+$paged->addText('body one', TextItem::LABEL_PARAGRAPH, 0, 1);
+$paged->addText('Child', TextItem::LABEL_SECTION, 2, 2);
+$paged->addText('body two', TextItem::LABEL_PARAGRAPH, 0, 2);
+$paged->addTable([[['t' => 'x']]], [], 2);
+
+check(count($paged->pages()) === 2, 'pages: two recorded');
+check(($paged->pages()[1]['size']['width'] ?? 0) === 612.0, 'pages: size width');
+check(($paged->pages()[2]['image'] ?? '') === 'pages/2.png', 'pages: image uri');
+
+$pagedArray = $paged->toArray();
+
+check(isset($pagedArray['pages']['1']['size']), 'json: pages emitted');
+check(!isset($pagedArray['pages'][0]), 'json: pages keyed by page number');
+
+$groups = $pagedArray['groups'] ?? [];
+
+check(count($groups) === 2, 'groups: two sections (' . count($groups) . ')');
+check(($groups[0]['name'] ?? '') === 'Root', 'groups: root name');
+check(($groups[1]['name'] ?? '') === 'Child', 'groups: child name');
+check(in_array('#/texts/1', $groups[0]['children'] ?? [], true), 'groups: root children include body');
+check(in_array('#/tables/0', $groups[1]['children'] ?? [], true), 'groups: child children include table');
+
+check(count(DoclingDocument::fromArray($pagedArray)->pages()) === 2, 'pages: roundtrip');
+
+$pagedJsonFile = $tmp . '/paged.json';
+$paged->saveJson($pagedJsonFile);
+$pagedDecoded = json_decode((string) file_get_contents($pagedJsonFile), true);
+
+check(isset($pagedDecoded['pages']['1']), 'saveJson: pages present');
+check(isset($pagedDecoded['groups'][0]), 'saveJson: groups present');
+
+// ---------------------------------------------------------------------------
+section('LaTeX + CSV export');
+
+$latex = $doc->toLatex();
+
+check(str_contains($latex, '\\documentclass{article}'), 'latex: documentclass');
+check(str_contains($latex, '\\section{The Title}'), 'latex: section');
+check(str_contains($latex, '\\subsection{Intro}'), 'latex: subsection');
+check(str_contains($latex, '\\begin{itemize}'), 'latex: itemize');
+check(str_contains($latex, '\\begin{tabular}'), 'latex: tabular');
+check(str_contains($latex, '\\includegraphics'), 'latex: graphic');
+check(str_contains($latex, '\\begin{verbatim}'), 'latex: verbatim');
+check(str_contains($latex, '\\[E = mc^2\\]'), 'latex: formula');
+
+$latexEscape = new DoclingDocument('esc');
+$latexEscape->addText('50% & $x$ _y_ {z} #1', TextItem::LABEL_PARAGRAPH, 0);
+$escaped = $latexEscape->toLatex();
+
+check(str_contains($escaped, '\\%'), 'latex: escape percent');
+check(str_contains($escaped, '\\&'), 'latex: escape ampersand');
+check(str_contains($escaped, '\\$'), 'latex: escape dollar');
+check(str_contains($escaped, '\\_'), 'latex: escape underscore');
+check(str_contains($escaped, '\\{'), 'latex: escape brace');
+
+$csvTable = new TableItem('#/tables/0', [
+    [['t' => 'a'], ['t' => 'b,c']],
+    [['t' => 'x"y'], ['t' => "line\nbreak"]],
+]);
+$csvText = $csvTable->toCsv();
+
+check(str_contains($csvText, 'a,"b,c"'), 'csv: quotes comma cell');
+check(str_contains($csvText, '"x""y"'), 'csv: doubles quotes');
+check(str_contains($csvText, "\"line\nbreak\""), 'csv: quotes newline cell');
+
+$latexFile = $tmp . '/out.tex';
+Converter::make($options)->toFile($htmlFile, $latexFile, 'latex');
+check(is_file($latexFile) && str_contains((string) file_get_contents($latexFile), '\\documentclass'), 'toFile: latex written');
+
+// ---------------------------------------------------------------------------
+section('Chunker: sentence boundaries + min merging');
+
+$sent = new DoclingDocument('sent');
+$sent->addText('Alpha one. Alpha two. Alpha three. Alpha four. Alpha five.', TextItem::LABEL_PARAGRAPH, 0);
+$sentChunks = $sent->chunks(24, 0);
+check(count($sentChunks) >= 2, 'chunk: sentence split produces multiple');
+check(str_ends_with(rtrim($sentChunks[0]['text']), '.'), 'chunk: sentence boundary respected');
+
+$mergeDoc = new DoclingDocument('merge');
+$mergeDoc->addText(str_repeat('a', 20), TextItem::LABEL_PARAGRAPH, 0);
+$mergeDoc->addText(str_repeat('b', 20), TextItem::LABEL_PARAGRAPH, 0);
+check(count($mergeDoc->chunks(30, 0)) === 2, 'chunk: without min merge -> 2');
+check(count($mergeDoc->chunks(30, 0, 25)) === 1, 'chunk: min merge -> 1');
+
+$mergeHeading = new DoclingDocument('mh');
+$mergeHeading->addText('S1', TextItem::LABEL_SECTION, 1);
+$mergeHeading->addText(str_repeat('a', 20), TextItem::LABEL_PARAGRAPH, 0);
+$mergeHeading->addText('S2', TextItem::LABEL_SECTION, 1);
+$mergeHeading->addText(str_repeat('b', 20), TextItem::LABEL_PARAGRAPH, 0);
+check(count($mergeHeading->chunks(30, 0, 25)) === 2, 'chunk: min merge respects headings');
+
+// ---------------------------------------------------------------------------
+section('Hardening: zip, SSRF, size');
+
+if (class_exists('ZipArchive')) {
+    $manyZip = $tmp . '/many.zip';
+    $z = new ZipArchive();
+
+    if ($z->open($manyZip, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true) {
+        for ($i = 0; $i < 6; $i++) {
+            $z->addFromString("f{$i}.txt", 'x');
+        }
+        $z->close();
+
+        $blocked = false;
+
+        try {
+            Zip::assertSafe($manyZip, 3, 1024);
+        } catch (\Throwable) {
+            $blocked = true;
+        }
+
+        check($blocked, 'zip: entry limit enforced');
+    }
+
+    $bigZip = $tmp . '/big.zip';
+    $z2 = new ZipArchive();
+
+    if ($z2->open($bigZip, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true) {
+        $z2->addFromString('big.txt', str_repeat('a', 500));
+        $z2->close();
+
+        $blocked = false;
+
+        try {
+            Zip::assertSafe($bigZip, 100, 100);
+        } catch (\Throwable) {
+            $blocked = true;
+        }
+
+        check($blocked, 'zip: size limit enforced');
+    }
+} else {
+    echo "  (skip zip guards: ext-zip missing)\n";
+}
+
+$ssrfBlocked = false;
+
+try {
+    Converter::make($options)->convert('http://127.0.0.1/secret.pdf');
+} catch (\Throwable $exception) {
+    $ssrfBlocked = str_contains($exception->getMessage(), 'private')
+        || str_contains($exception->getMessage(), 'loopback');
+}
+
+check($ssrfBlocked, 'ssrf: loopback blocked');
+
+putenv('DOCLING_MAX_BYTES=1');
+$sizeBlocked = false;
+
+try {
+    Converter::make($options)->convert($mdFile);
+} catch (\Throwable $exception) {
+    $sizeBlocked = str_contains($exception->getMessage(), 'DOCLING_MAX_BYTES');
+}
+putenv('DOCLING_MAX_BYTES');
+
+check($sizeBlocked, 'bytes: local file limit enforced');
+
+// ---------------------------------------------------------------------------
+section('PDF furniture + pages (poppler)');
+
+if (Process::available('pdftohtml')) {
+    $furniturePdf = $tmp . '/furniture.pdf';
+    fixturePdf($furniturePdf, [
+        [[12, 'ACME Confidential'], [11, 'Body page one text.'], [10, 'Page 1']],
+        [[12, 'ACME Confidential'], [11, 'Body page two text.'], [10, 'Page 2']],
+        [[12, 'ACME Confidential'], [11, 'Body page three text.'], [10, 'Page 3']],
+    ]);
+
+    $furn = Converter::make($options)->convert($furniturePdf);
+    $furnMarkdown = $furn->markdown();
+
+    check(!str_contains($furnMarkdown, 'ACME'), 'furniture: header removed');
+    check(!str_contains($furnMarkdown, 'Page 1'), 'furniture: footer removed');
+    check(str_contains($furnMarkdown, 'Body page one'), 'furniture: body kept');
+    check(count($furn->pages()) === 3, 'pdf: pages recorded');
+
+    $keep = ConvertOptions::make()->withOcr(false)->withExtra(['keep_furniture' => true]);
+    $keptMarkdown = Converter::make($keep)->convert($furniturePdf)->markdown();
+    check(str_contains($keptMarkdown, 'ACME'), 'furniture: keep_furniture opt-out');
+} else {
+    echo "  (skip pdf furniture: pdftohtml missing)\n";
+}
 
 // ---------------------------------------------------------------------------
 echo "\n" . str_repeat('-', 78) . "\n";
