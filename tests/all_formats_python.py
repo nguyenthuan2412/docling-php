@@ -11,6 +11,7 @@ No timing: this is a correctness probe, not a benchmark.
 """
 
 import json
+import os
 import sys
 
 
@@ -45,7 +46,65 @@ def structure(data):
     }
 
 
+def generate(directory):
+    """Create valid OOXML fixtures when the libraries are available."""
+    created = []
+
+    try:
+        from docx import Document
+
+        document = Document()
+        document.add_heading("Docx Title", level=1)
+        document.add_paragraph("Docx paragraph body.")
+        table = document.add_table(rows=2, cols=2)
+        table.cell(0, 0).text = "H1"
+        table.cell(0, 1).text = "H2"
+        table.cell(1, 0).text = "v1"
+        table.cell(1, 1).text = "v2"
+        document.save(os.path.join(directory, "sample.docx"))
+        created.append("docx")
+    except Exception as error:  # noqa: BLE001
+        print(json.dumps({"generate_error": f"docx: {error}"}))
+
+    try:
+        from pptx import Presentation
+        from pptx.util import Inches
+
+        presentation = Presentation()
+        slide = presentation.slides.add_slide(presentation.slide_layouts[1])
+        slide.shapes.title.text = "Slide Title"
+        slide.placeholders[1].text_frame.text = "Slide body text."
+        shape = slide.shapes.add_table(2, 2, Inches(1), Inches(3), Inches(4), Inches(1))
+        table = shape.table
+        table.cell(0, 0).text = "H1"
+        table.cell(0, 1).text = "H2"
+        table.cell(1, 0).text = "v1"
+        table.cell(1, 1).text = "v2"
+        presentation.save(os.path.join(directory, "sample.pptx"))
+        created.append("pptx")
+    except Exception as error:  # noqa: BLE001
+        print(json.dumps({"generate_error": f"pptx: {error}"}))
+
+    try:
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Name", "Qty"])
+        sheet.append(["alpha", 1])
+        workbook.save(os.path.join(directory, "sample.xlsx"))
+        created.append("xlsx")
+    except Exception as error:  # noqa: BLE001
+        print(json.dumps({"generate_error": f"xlsx: {error}"}))
+
+    print(json.dumps({"created": created}))
+    return 0
+
+
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--generate":
+        return generate(sys.argv[2])
+
     try:
         from docling.document_converter import DocumentConverter
     except ImportError:

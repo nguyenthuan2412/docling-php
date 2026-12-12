@@ -67,8 +67,9 @@ final class XlsxReader implements ReaderInterface
                 continue;
             }
 
-            $doc->addText((string) $sheetName, TextItem::LABEL_SECTION, 2, $sheetIndex);
-            $doc->addTable($rows, [(string) $sheetName], $sheetIndex);
+            // docling exports a worksheet as a table only (no sheet-name text
+            // or caption), so match that to keep extracted content identical.
+            $doc->addTable($rows, [], $sheetIndex);
         }
 
         if ($doc->isEmpty()) {

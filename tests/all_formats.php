@@ -215,16 +215,28 @@ function fixtures(string $tmp): array
     makePdf($files['pdf']);
 
     $files['docx'] = $tmp . '/sample.docx';
-    makeDocx($files['docx']);
+
+    if (!is_file($files['docx'])) {
+        makeDocx($files['docx']);
+    }
 
     $files['pptx'] = $tmp . '/sample.pptx';
-    makePptx($files['pptx']);
+
+    if (!is_file($files['pptx'])) {
+        makePptx($files['pptx']);
+    }
 
     $files['xlsx'] = $tmp . '/sample.xlsx';
-    makeXlsx($files['xlsx']);
+
+    if (!is_file($files['xlsx'])) {
+        makeXlsx($files['xlsx']);
+    }
 
     $files['odt'] = $tmp . '/sample.odt';
-    makeOdt($files['odt']);
+
+    if (!is_file($files['odt'])) {
+        makeOdt($files['odt']);
+    }
 
     $files['epub'] = $tmp . '/sample.epub';
     makeEpub($files['epub']);
@@ -335,6 +347,29 @@ function dice(array $a, array $b): float
 echo "docling-php all-formats correctness + structural parity\n";
 echo str_repeat('-', 96) . "\n";
 
+$python = is_file($root . '/.venv/bin/python') ? $root . '/.venv/bin/python' : 'python3';
+
+// Prefer valid OOXML fixtures generated with python-docx/pptx/openpyxl, so the
+// Python side can parse exactly the same bytes the PHP side converts.
+$generator = [$python, __DIR__ . '/all_formats_python.py', '--generate', $tmp];
+$descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+$pipes = [];
+$process = @proc_open($generator, $descriptors, $pipes, $root);
+
+if (is_resource($process)) {
+    $generated = (string) stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($process);
+
+    $decodedGenerated = json_decode($generated, true);
+
+    if (is_array($decodedGenerated) && isset($decodedGenerated['created'])) {
+        echo 'generated valid fixtures: ' . implode(', ', $decodedGenerated['created']) . "\n";
+    }
+}
+
 $files = fixtures($tmp);
 $options = ConvertOptions::make()->withOcr(false)->withExtra(['keep_furniture' => true]);
 $expectedTables = ['docx', 'pptx', 'xlsx', 'odt', 'html', 'md', 'csv'];
@@ -373,7 +408,6 @@ foreach ($files as $format => $path) {
     }
 }
 
-$python = is_file($root . '/.venv/bin/python') ? $root . '/.venv/bin/python' : 'python3';
 $pythonResults = [];
 $pythonAvailable = false;
 
