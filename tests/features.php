@@ -206,6 +206,29 @@ function fixturePdf(string $path, array $pages): void
     file_put_contents($path, $pdf);
 }
 
+/**
+ * @param array<string,string> $entries
+ */
+function zipFile(string $path, array $entries): void
+{
+    if (!class_exists('ZipArchive')) {
+        return;
+    }
+
+    @unlink($path);
+    $zip = new ZipArchive();
+
+    if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        return;
+    }
+
+    foreach ($entries as $name => $content) {
+        $zip->addFromString($name, $content);
+    }
+
+    $zip->close();
+}
+
 echo "docling-php feature & edge-case suite\n";
 echo str_repeat('-', 78) . "\n";
 
@@ -777,6 +800,102 @@ if (Process::available('pdftohtml')) {
 } else {
     echo "  (skip pdf furniture: pdftohtml missing)\n";
 }
+
+// ---------------------------------------------------------------------------
+section('New input formats: ODT / RTF / EPUB / EML');
+
+if (class_exists('ZipArchive')) {
+    $odt = $tmp . '/sample.odt';
+    zipFile($odt, [
+        'mimetype' => 'application/vnd.oasis.opendocument.text',
+        'content.xml' => <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content
+ xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">
+ <office:body><office:text>
+  <text:h text:outline-level="1">ODT Title</text:h>
+  <text:p>First ODT paragraph.</text:p>
+  <table:table>
+   <table:table-row><table:table-cell><text:p>A</text:p></table:table-cell><table:table-cell><text:p>B</text:p></table:table-cell></table:table-row>
+   <table:table-row><table:table-cell><text:p>1</text:p></table:table-cell><table:table-cell><text:p>2</text:p></table:table-cell></table:table-row>
+  </table:table>
+ </office:text></office:body>
+</office:document-content>
+XML,
+    ]);
+
+    $odtDoc = Converter::make($options)->convert($odt);
+    $odtMarkdown = $odtDoc->markdown();
+
+    check(str_contains($odtMarkdown, 'ODT Title'), 'odt: heading');
+    check(str_contains($odtMarkdown, 'First ODT paragraph.'), 'odt: paragraph');
+    check(count($odtDoc->tables()) === 1, 'odt: table');
+    check(str_contains($odtMarkdown, '| A | B |'), 'odt: table content');
+
+    $epub = $tmp . '/sample.epub';
+    zipFile($epub, [
+        'mimetype' => 'application/epub+zip',
+        'META-INF/container.xml' => <<<'XML'
+<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>
+XML,
+        'OEBPS/content.opf' => <<<'XML'
+<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Book</dc:title></metadata>
+  <manifest><item id="c1" href="chap1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>
+XML,
+        'OEBPS/chap1.xhtml' => '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>EPUB Head</h1><p>EPUB body text.</p></body></html>',
+    ]);
+
+    $epubDoc = Converter::make($options)->convert($epub);
+    $epubMarkdown = $epubDoc->markdown();
+
+    check(str_contains($epubMarkdown, 'EPUB Head'), 'epub: chapter heading');
+    check(str_contains($epubMarkdown, 'EPUB body text.'), 'epub: chapter body');
+} else {
+    echo "  (skip odt/epub: ext-zip missing)\n";
+}
+
+$rtf = $tmp . '/sample.rtf';
+file_put_contents($rtf, <<<'RTFDOC'
+{\rtf1\ansi\deff0
+{\fonttbl{\f0 Helvetica;}}
+\f0\fs24 RTF Title\par
+\par
+RTF first paragraph.\par
+RTF second paragraph.\par
+}
+RTFDOC
+);
+
+$rtfMarkdown = Converter::make($options)->convert($rtf)->markdown();
+
+check(str_contains($rtfMarkdown, 'RTF Title'), 'rtf: title text');
+check(str_contains($rtfMarkdown, 'RTF first paragraph.'), 'rtf: first paragraph');
+check(!str_contains($rtfMarkdown, 'fonttbl'), 'rtf: font table stripped');
+
+$eml = $tmp . '/sample.eml';
+file_put_contents($eml, "From: a@example.com\r\nTo: b@example.com\r\nSubject: EML Subject\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nEML body paragraph one.\r\n\r\nEML body paragraph two.\r\n");
+
+$emlMarkdown = Converter::make($options)->convert($eml)->markdown();
+
+check(str_contains($emlMarkdown, 'EML Subject'), 'eml: subject as title');
+check(str_contains($emlMarkdown, 'EML body paragraph one.'), 'eml: plain body');
+
+$emlHtml = $tmp . '/sample-html.eml';
+file_put_contents($emlHtml, "Subject: HTML Mail\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"XYZ\"\r\n\r\n--XYZ\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nplain fallback\r\n--XYZ\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<html><body><h1>HTML Mail Head</h1><p>HTML body</p></body></html>\r\n--XYZ--\r\n");
+
+$emlHtmlMarkdown = Converter::make($options)->convert($emlHtml)->markdown();
+
+check(str_contains($emlHtmlMarkdown, 'HTML Mail Head'), 'eml: multipart html preferred');
+check(str_contains($emlHtmlMarkdown, 'HTML body'), 'eml: html body');
 
 // ---------------------------------------------------------------------------
 echo "\n" . str_repeat('-', 78) . "\n";

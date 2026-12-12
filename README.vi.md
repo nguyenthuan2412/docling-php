@@ -8,7 +8,7 @@
 
 Thư viện chuyển đổi tài liệu cho PHP, tương thích [Docling](https://github.com/docling-project/docling): không cần Python, không tải model.
 
-Đọc PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS, ảnh và DoclingDocument JSON; xuất ra đúng cấu trúc `DoclingDocument` như Docling — nên code RAG/LLM phía sau dùng được cho cả hai mà không phải sửa.
+Đọc PDF, DOCX, PPTX, XLSX, ODT, EPUB, RTF, EML, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS, ảnh và DoclingDocument JSON; xuất ra đúng cấu trúc `DoclingDocument` như Docling — nên code RAG/LLM phía sau dùng được cho cả hai mà không phải sửa.
 
 ---
 
@@ -93,6 +93,10 @@ $document = Converter::make($options)->convert('tai-lieu.pdf');
 | PDF | `.pdf` | **không cần gì** | backend thuần PHP chạy ngay; poppler chỉ để chính xác hơn |
 | Word | `.docx`, `.dotx` | `ext-zip` | heading, list, bảng |
 | Word cũ | `.doc`, `.dot` | `antiword` / `catdoc` | hoặc route sang docling-serve |
+| OpenDocument | `.odt` | `ext-zip` | heading, đoạn văn, bảng |
+| EPUB | `.epub` | `ext-zip` | chapter theo spine qua HTML reader |
+| Rich Text | `.rtf` | không cần | trích text cơ bản |
+| Email | `.eml` | không cần | subject + phần text/html (hoặc text/plain) |
 | PowerPoint | `.pptx` | `ext-zip` | slide, bảng |
 | Excel | `.xlsx` | `ext-zip` | sheet → bảng |
 | HTML | `.html`, `.htm`, `.xhtml` | `ext-dom` | heading, bảng, ảnh |

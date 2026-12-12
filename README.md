@@ -8,7 +8,7 @@
 
 Docling-compatible document conversion for PHP: no Python, no model download.
 
-Reads PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS, images and DoclingDocument JSON, and emits the same `DoclingDocument` structure docling produces — so RAG/LLM code can switch between the two without changes.
+Reads PDF, DOCX, PPTX, XLSX, ODT, EPUB, RTF, EML, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS, images and DoclingDocument JSON, and emits the same `DoclingDocument` structure docling produces — so RAG/LLM code can switch between the two without changes.
 
 ---
 
@@ -93,6 +93,10 @@ $document = Converter::make($options)->convert('document.pdf');
 | PDF | `.pdf` | **nothing** | pure-PHP backend out of the box; poppler improves layout accuracy |
 | Word | `.docx`, `.dotx` | `ext-zip` | headings, lists, tables |
 | Word legacy | `.doc`, `.dot` | `antiword` / `catdoc` | or route to docling-serve |
+| OpenDocument | `.odt` | `ext-zip` | headings, paragraphs, tables |
+| EPUB | `.epub` | `ext-zip` | spine chapters via the HTML reader |
+| Rich Text | `.rtf` | nothing | basic text extraction |
+| Email | `.eml` | nothing | subject + text/html (or text/plain) parts |
 | PowerPoint | `.pptx` | `ext-zip` | slides, tables |
 | Excel | `.xlsx` | `ext-zip` | sheets → tables |
 | HTML | `.html`, `.htm`, `.xhtml` | `ext-dom` | headings, tables, images |

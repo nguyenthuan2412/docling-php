@@ -15,13 +15,17 @@ use DoclingPhp\Reader\AudioReader;
 use DoclingPhp\Reader\CsvReader;
 use DoclingPhp\Reader\DoclingJsonReader;
 use DoclingPhp\Reader\DocxReader;
+use DoclingPhp\Reader\EmlReader;
+use DoclingPhp\Reader\EpubReader;
 use DoclingPhp\Reader\HtmlReader;
 use DoclingPhp\Reader\ImageReader;
 use DoclingPhp\Reader\JatsXmlReader;
 use DoclingPhp\Reader\LegacyDocReader;
 use DoclingPhp\Reader\MarkdownReader;
+use DoclingPhp\Reader\OdtReader;
 use DoclingPhp\Reader\PdfReader;
 use DoclingPhp\Reader\PptxReader;
+use DoclingPhp\Reader\RtfReader;
 use DoclingPhp\Reader\TxtReader;
 use DoclingPhp\Reader\VttReader;
 use DoclingPhp\Reader\XlsxReader;
@@ -45,15 +49,19 @@ final class NativePhpDriver implements DriverInterface
             new PdfReader(),
             new DocxReader(),
             new LegacyDocReader(),
+            new OdtReader(),
             new PptxReader(),
             new XlsxReader(),
+            new EpubReader(),
             new HtmlReader(),
             new MarkdownReader(),
             new AsciiDocReader(),
             new VttReader(),
             new JatsXmlReader(),
             new CsvReader(),
+            new RtfReader(),
             new TxtReader(),
+            new EmlReader(),
             new ImageReader(),
             new AudioReader(),
         ];

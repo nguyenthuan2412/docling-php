@@ -170,7 +170,13 @@ switch ($command) {
 
         $options = optionsFromFlags($flags);
         $converter = converterFromFlags($flags, $options);
-        $format = strtolower((string) ($flags['to'] ?? 'md'));
+        $format = strtolower((string) ($flags['to'] ?? ''));
+
+        if ($format === '') {
+            $extension = strtolower(pathinfo((string) ($flags['out'] ?? ''), PATHINFO_EXTENSION));
+            $format = $extension !== '' ? $extension : 'md';
+        }
+
         $failed = 0;
 
         foreach ($inputs as $input) {
@@ -304,6 +310,11 @@ switch ($command) {
             'parallel' => DoclingPhp\Support\Parallel::resolve((string) (getenv('DOCLING_PARALLEL') ?: 'auto')),
             'docling-serve' => (string) (getenv('DOCLING_SERVE_URL') ?: 'not configured'),
         ];
+
+        if (isset($flags['json'])) {
+            echo json_encode($checks, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+            exit(0);
+        }
 
         foreach ($checks as $name => $value) {
             printf("%-16s %s\n", $name, $value);
