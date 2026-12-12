@@ -1,21 +1,26 @@
 # docling-php
 
 [![CI](https://github.com/nguyenthuan2412/docling-php/actions/workflows/ci.yml/badge.svg)](https://github.com/nguyenthuan2412/docling-php/actions/workflows/ci.yml)
+[![PHP](https://img.shields.io/badge/PHP-%3E%3D8.2-777bb4?logo=php&logoColor=white)](composer.json)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-Docling-compatible document conversion for PHP — **one `composer require`, no Python, no model download**.
+**English** · [Tiếng Việt](README.vi.md)
 
-Converts PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS, images and DoclingDocument JSON into the same `DoclingDocument` structure docling produces (JSON + Markdown), so downstream RAG/LLM code is portable between the two.
+Docling-compatible document conversion for PHP — one `composer require`, no Python, no model download.
 
-Not on Packagist yet — install straight from the repository:
+Reads PDF, DOCX, PPTX, XLSX, HTML, Markdown, AsciiDoc, CSV, WebVTT, XML/JATS, images and DoclingDocument JSON, and emits the same `DoclingDocument` structure docling produces (JSON + Markdown), so downstream RAG/LLM code is portable between the two.
+
+## Installation
 
 ```bash
-composer config repositories.docling-php vcs https://github.com/nguyenthuan2412/docling-php
-composer require nguyenthuan2412/docling-php:dev-main
+composer require nguyenthuan2412/docling-php
 ```
 
-Once it is published to Packagist that collapses to `composer require nguyenthuan2412/docling-php`.
+Composer installs `smalot/pdfparser` for you, so PDF works with no system binaries. It also refuses to install when `ext-zip`, `ext-dom` or `ext-xmlreader` are missing — see [Requirements](#requirements). Clean-room proof: [`docker/Dockerfile`](docker/Dockerfile).
 
-Composer also installs `smalot/pdfparser` (so PDF works with no system binaries) and refuses to install if `ext-zip`, `ext-dom` or `ext-xmlreader` are missing — see [Requirements](#requirements). Clean-room proof: [`docker/Dockerfile`](docker/Dockerfile).
+> Installing from a pre-release branch? See [Pre-release builds](#pre-release-builds).
+
+## Quick start
 
 ```php
 use DoclingPhp\Converter;
@@ -25,17 +30,6 @@ $document = Converter::make()->convert('report.pdf');
 echo $document->markdown();          // GFM markdown
 $document->saveJson('report.json');  // DoclingDocument JSON
 ```
-
----
-
-## Tóm tắt tiếng Việt
-
-- Cài bằng `composer require nguyenthuan2412/docling-php` (chưa có trên Packagist nên trỏ qua VCS repo — xem lệnh ở trên). Không cần Python/Docker/model.
-- Hỗ trợ **14 định dạng** như Docling (PDF, DOCX, legacy DOC, PPTX, XLSX, HTML, MD, AsciiDoc, CSV, WebVTT, XML/JATS, ảnh, audio, Docling JSON).
-- **Nhanh hơn Docling** trên tài liệu số vì không chạy model neural cho mọi trang: poppler (C++) + phân tích hình học O(n log n).
-- **Tiết kiệm RAM**: `XMLReader` streaming (O(1) theo kích thước file), xử lý PDF theo từng trang, ghi JSON streaming.
-- **GPU**: PHP không có binding CUDA. GPU được dùng qua `docling-serve` chạy trên máy GPU (`--device cuda`), và chỉ nên dùng cho trang scan/layout phức tạp — native path nhanh hơn GPU ở tài liệu số.
-- Khi gặp trang "khó", `layout=auto` tự escalate sang ML driver.
 
 ---
 
@@ -342,6 +336,17 @@ php vendor/bin/docling setup --yes      # run it (apt/dnf/pacman/apk/brew/choco/
 php vendor/bin/docling setup --only=ocr --yes
 ```
 
+Detects **Homebrew** on macOS, **apt / dnf / pacman / apk / zypper** on Linux (`choco` / `scoop` on Windows), and prints copy-paste instructions when neither is available.
+
+| Platform | Command it runs |
+|---|---|
+| macOS | `brew install poppler tesseract antiword` |
+| Debian / Ubuntu | `apt-get update` then `apt-get install -y poppler-utils tesseract-ocr antiword` |
+| Fedora / RHEL | `dnf install -y poppler-utils tesseract antiword` |
+| Arch | `pacman -S --noconfirm poppler tesseract antiword` |
+| Alpine | `apk add --no-cache poppler-utils tesseract-ocr antiword` |
+| openSUSE | `zypper install -y poppler-tools tesseract-ocr antiword` |
+
 **Why this is not automatic.** Composer only executes `scripts` declared by the **root** project; a dependency's scripts are deliberately ignored. A package can hook installation only as a **composer-plugin**, and Composer 2 makes the consumer opt in first:
 
 ```bash
@@ -398,6 +403,17 @@ Latest run on this commit:
 ✓ PHP 8.2 / 8.3 / 8.4                 ALL CHECKS PASSED
 ✓ docker clean room                 19 ok, 3 skipped (OCR), 0 failures
 ```
+
+## Pre-release builds
+
+The package is not on Packagist yet, so composer cannot resolve it by name. Point composer at this repository once, then require it:
+
+```bash
+composer config repositories.docling-php vcs https://github.com/nguyenthuan2412/docling-php
+composer require nguyenthuan2412/docling-php:dev-main
+```
+
+Remove that extra repository entry after the first Packagist release.
 
 ## Development
 

@@ -57,11 +57,15 @@ final class Setup
     public static function packages(array $capabilities): array
     {
         $map = [
+            // Linux
             'apt' => ['pdf' => 'poppler-utils', 'ocr' => 'tesseract-ocr', 'doc' => 'antiword'],
             'dnf' => ['pdf' => 'poppler-utils', 'ocr' => 'tesseract', 'doc' => 'antiword'],
             'pacman' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'doc' => 'antiword'],
             'apk' => ['pdf' => 'poppler-utils', 'ocr' => 'tesseract-ocr', 'doc' => 'antiword'],
+            'zypper' => ['pdf' => 'poppler-tools', 'ocr' => 'tesseract-ocr', 'doc' => 'antiword'],
+            // macOS
             'brew' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'doc' => 'antiword'],
+            // Windows
             'choco' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'doc' => ''],
             'scoop' => ['pdf' => 'poppler', 'ocr' => 'tesseract', 'doc' => ''],
         ];
@@ -95,7 +99,7 @@ final class Setup
             return Process::available('scoop') ? 'scoop' : '';
         }
 
-        foreach (['apt-get' => 'apt', 'dnf' => 'dnf', 'pacman' => 'pacman', 'apk' => 'apk'] as $binary => $manager) {
+        foreach (['apt-get' => 'apt', 'dnf' => 'dnf', 'pacman' => 'pacman', 'apk' => 'apk', 'zypper' => 'zypper'] as $binary => $manager) {
             if (Process::available($binary)) {
                 return $manager;
             }
@@ -123,11 +127,59 @@ final class Setup
             'dnf' => array_merge(self::sudo(), ['dnf', 'install', '-y'], $packages),
             'pacman' => array_merge(self::sudo(), ['pacman', '-S', '--noconfirm'], $packages),
             'apk' => array_merge(self::sudo(), ['apk', 'add', '--no-cache'], $packages),
+            'zypper' => array_merge(self::sudo(), ['zypper', 'install', '-y'], $packages),
             'brew' => array_merge(['brew', 'install'], $packages),
             'choco' => array_merge(['choco', 'install', '-y'], $packages),
             'scoop' => array_merge(['scoop', 'install'], $packages),
             default => [],
         };
+    }
+
+    /**
+     * Metadata refresh needed before installing (apt/apk/dnf purge their caches
+     * inside slim images).
+     *
+     * @return list<string> argv
+     */
+    public static function updateCommand(): array
+    {
+        return match (self::packageManager()) {
+            'apt' => array_merge(self::sudo(), ['apt-get', 'update']),
+            'apk' => array_merge(self::sudo(), ['apk', 'update']),
+            'dnf' => array_merge(self::sudo(), ['dnf', 'makecache']),
+            'zypper' => array_merge(self::sudo(), ['zypper', 'refresh']),
+            default => [],
+        };
+    }
+
+    /**
+     * Copy-paste fallback for machines without a supported package manager
+     * (or without Homebrew on macOS).
+     */
+    public static function manualInstructions(): string
+    {
+        return implode("\n", [
+            'No supported package manager found. Install manually:',
+            '',
+            '  macOS (Homebrew):',
+            '    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"',
+            '    brew install poppler tesseract antiword',
+            '',
+            '  Debian / Ubuntu:',
+            '    sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr antiword',
+            '',
+            '  Fedora / RHEL:',
+            '    sudo dnf install -y poppler-utils tesseract antiword',
+            '',
+            '  Arch / Manjaro:',
+            '    sudo pacman -S --noconfirm poppler tesseract antiword',
+            '',
+            '  Alpine:',
+            '    sudo apk add --no-cache poppler-utils tesseract-ocr antiword',
+            '',
+            '  openSUSE:',
+            '    sudo zypper install -y poppler-tools tesseract-ocr antiword',
+        ]);
     }
 
     /**
@@ -144,6 +196,12 @@ final class Setup
         }
 
         try {
+            $update = self::updateCommand();
+
+            if ($update !== []) {
+                Process::run($update, null, $timeout);
+            }
+
             Process::run($command, null, $timeout);
         } catch (\Throwable) {
             return false;

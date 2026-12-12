@@ -70,6 +70,7 @@ Usage:
   docling convert <file...> [options]
   docling bench   <file> [-n 5]
   docling doctor
+  docling setup   [--yes] [--only=pdf,ocr,doc]
 
 Options:
   --to=md|json|txt     output format (default: md)
@@ -80,6 +81,10 @@ Options:
   --images             include image references
   --serve=URL          docling-serve base URL (enables the ML driver)
   --max-pages=N        limit pages
+
+Setup options:
+  --yes                actually run the install command (needs sudo)
+  --only=pdf,ocr,doc   install only the selected capabilities
 
 TXT;
 }
@@ -238,11 +243,19 @@ switch ($command) {
         $command = DoclingPhp\Support\Setup::command($capabilities);
 
         if ($command === []) {
-            echo "\nNo package manager detected. Install manually: poppler, tesseract, antiword.\n";
+            echo "\n" . DoclingPhp\Support\Setup::manualInstructions() . "\n";
             exit(1);
         }
 
-        echo "\nWill run:\n  " . implode(' ', $command) . "\n";
+        $update = DoclingPhp\Support\Setup::updateCommand();
+
+        echo "\nWill run:\n";
+
+        if ($update !== []) {
+            echo '  ' . implode(' ', $update) . "\n";
+        }
+
+        echo '  ' . implode(' ', $command) . "\n";
 
         if (!isset($flags['yes'])) {
             echo "\nRe-run with --yes to execute (this may need sudo).\n";
