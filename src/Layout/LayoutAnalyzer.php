@@ -385,6 +385,7 @@ final class LayoutAnalyzer
                 'text' => $divider->text,
                 'bbox' => $this->bbox([$divider]),
                 'size' => $divider->size,
+                'bold' => $divider->bold,
             ];
         }
 
@@ -558,6 +559,7 @@ final class LayoutAnalyzer
                 'text' => $listItem,
                 'bbox' => $this->bbox($block),
                 'size' => $size,
+                'bold' => $block[0]->bold,
             ];
         }
 
@@ -572,6 +574,9 @@ final class LayoutAnalyzer
         // export writes as "## " - so we do the same instead of guessing
         // h1..h6 from the font ratio.
         $bigger = $ratio >= 1.12 && $length <= 160 && $startsUpper && ($ratio >= 1.35 || $length <= 90);
+        // A bold line can be a title, but bold name lists and form labels exist
+        // too - refineBoldTitles() demotes the ones that are followed by more
+        // bold text instead of a body paragraph.
         $boldTitle = $block[0]->bold && $length <= 120 && $startsUpper;
 
         if ($bigger || $boldTitle || $this->looksUppercaseHeading($text)) {
@@ -582,6 +587,7 @@ final class LayoutAnalyzer
                 'text' => $text,
                 'bbox' => $this->bbox($block),
                 'size' => $size,
+                'bold' => $boldTitle && !$bigger,
             ];
         }
 
@@ -591,7 +597,7 @@ final class LayoutAnalyzer
             return ['type' => 'text', 'label' => TextItem::LABEL_CODE, 'text' => implode("\n", array_map(
                 static fn (Line $line): string => $line->text,
                 $block
-            )), 'bbox' => $this->bbox($block), 'size' => $size];
+            )), 'bbox' => $this->bbox($block), 'size' => $size, 'bold' => false];
         }
 
         return [
@@ -600,6 +606,7 @@ final class LayoutAnalyzer
             'text' => $text,
             'bbox' => $this->bbox($block),
             'size' => $size,
+            'bold' => $block[0]->bold,
         ];
     }
 
@@ -745,6 +752,7 @@ final class LayoutAnalyzer
                 if (($previous['type'] ?? '') === 'text'
                     && $previousLabel === TextItem::LABEL_SECTION
                     && ($label === TextItem::LABEL_SECTION || $this->looksUppercaseHeading($text))
+                    && !(($previous['bold'] ?? false) && ($block['bold'] ?? false))
                     && $previousText !== ''
                     && preg_match('/[.:;!?…]$/u', $previousText) !== 1
                     && preg_match('/[.:;!?…]$/u', $text) !== 1
@@ -809,7 +817,43 @@ final class LayoutAnalyzer
             ];
         }
 
-        return $out;
+        return $this->refineBoldTitles($out);
+    }
+
+    /**
+     * A bold line is a title only when regular text follows it. Bold runs
+     * (name lists, stacked form labels) are plain paragraphs, and docling's
+     * layout model labels them that way too.
+     *
+     * @param list<array<string,mixed>> $blocks
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function refineBoldTitles(array $blocks): array
+    {
+        $count = count($blocks);
+
+        for ($index = 0; $index < $count; $index++) {
+            if (($blocks[$index]['type'] ?? '') !== 'text'
+                || empty($blocks[$index]['bold'])
+                || ($blocks[$index]['label'] ?? '') !== TextItem::LABEL_SECTION
+            ) {
+                continue;
+            }
+
+            $next = $blocks[$index + 1] ?? null;
+            $followedByBold = is_array($next)
+                && ($next['type'] ?? '') === 'text'
+                && !empty($next['bold']);
+
+            if ($next === null || $followedByBold) {
+                $blocks[$index]['label'] = TextItem::LABEL_PARAGRAPH;
+                $blocks[$index]['level'] = 0;
+                $blocks[$index]['bold'] = false;
+            }
+        }
+
+        return $blocks;
     }
 
     /**
