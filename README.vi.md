@@ -179,7 +179,7 @@ ConvertOptions::make()
     ->withWorkers(8)                                // song song theo trang
     ->withParallel(ConvertOptions::PARALLEL_SWOOLE) // auto | swoole | pcntl | serial
     ->withDevice(ConvertOptions::DEVICE_AUTO)       // auto | cpu | cuda | mps (chỉ ML driver)
-    ->withProgress(fn (array $event) => true)       // sự kiện từng trang; trả false để huỷ
+    ->withProgress(fn (array $event) => true)       // sự kiện reader/trang; false để huỷ
     ->withExtra(['password' => 'secret']);          // tham số riêng của backend
 ```
 
@@ -259,7 +259,7 @@ $document->chunks(400, 0, 50, fn (string $t) => count(preg_split('/\s+/', trim($
 | `DOCLING_MAX_UNCOMPRESSED_BYTES` | 512 MiB | chặn zip-bomb |
 | `DOCLING_ALLOW_PRIVATE` | tắt | cho phép tải URL private/loopback |
 
-URL phải là `http(s)` và phân giải ra địa chỉ công khai (chống SSRF). Header/footer lặp lại được lọc mặc định; tắt bằng `extra['keep_furniture' => true]`.
+URL phải là `http(s)` và phân giải ra địa chỉ công khai; redirect được theo dõi thủ công và **mỗi bước đều kiểm tra lại** (chống SSRF). XML của EPUB parse với `LIBXML_NONET`. Header/footer lặp lại được lọc mặc định (tắt bằng `extra['keep_furniture' => true]`); đặt `extra['ocr_images' => true]` để OCR cả ảnh nhúng trong PDF.
 
 ## Giới hạn (nói thẳng)
 
@@ -273,7 +273,7 @@ URL phải là `http(s)` và phân giải ra địa chỉ công khai (chống SS
 
 ```bash
 php tests/smoke.php                                     # 9 định dạng, tự sinh fixture, không cần mạng
-php tests/features.php                                  # export, chunking, provenance, edge case (264 check)
+php tests/features.php                                  # export, chunking, provenance, edge case (266 check)
 php tests/all_formats.php                               # mọi định dạng + parity cấu trúc với python docling (cần .venv)
 php tests/gen_complex.php && php tests/bench_complex.php # fixture khó + assertion chất lượng
 php tests/compare.php                                    # so sánh trực tiếp với python docling

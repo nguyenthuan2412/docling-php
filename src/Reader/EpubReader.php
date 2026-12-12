@@ -115,7 +115,7 @@ final class EpubReader implements ReaderInterface
 
         $dom = new DOMDocument();
 
-        if (!@$dom->loadXML($container)) {
+        if (!@$dom->loadXML($container, LIBXML_NONET)) {
             return [];
         }
 
@@ -136,7 +136,7 @@ final class EpubReader implements ReaderInterface
 
         $package = new DOMDocument();
 
-        if (!@$package->loadXML($opf)) {
+        if (!@$package->loadXML($opf, LIBXML_NONET)) {
             return [];
         }
 

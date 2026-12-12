@@ -118,9 +118,13 @@ final class NativePhpDriver implements DriverInterface
                 Mime::isPdf($source) ? 'application/pdf' : Mime::fromPath($source)
             );
 
+            $this->emitProgress($options, ['stage' => 'reader', 'reader' => $reader->name()]);
+
             $started = microtime(true);
             $reader->read($source, $doc, $options);
             $elapsed = (microtime(true) - $started) * 1000.0;
+
+            $this->emitProgress($options, ['stage' => 'reader_done', 'reader' => $reader->name()]);
 
             return $doc
                 ->withMeta('converter', 'docling-php')
@@ -131,6 +135,16 @@ final class NativePhpDriver implements DriverInterface
             if ($temporary !== null && is_file($temporary)) {
                 @unlink($temporary);
             }
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $event
+     */
+    private function emitProgress(ConvertOptions $options, array $event): void
+    {
+        if (is_callable($options->progress)) {
+            ($options->progress)($event);
         }
     }
 
@@ -147,8 +161,6 @@ final class NativePhpDriver implements DriverInterface
 
     private function download(string $url): string
     {
-        self::assertSafeUrl($url);
-
         $extension = Mime::extension($url);
         $temp = tempnam(sys_get_temp_dir(), 'docling-dl-');
 
@@ -159,30 +171,40 @@ final class NativePhpDriver implements DriverInterface
         $target = $temp . ($extension !== '' ? '.' . $extension : '');
         @rename($temp, $target);
 
-        $handle = fopen($target, 'wb');
+        $current = $url;
+        $body = '';
+        $fetched = false;
 
-        if ($handle === false) {
-            throw new ConversionException(sprintf('Cannot write temporary file for %s.', $url));
+        // Follow redirects manually so every hop is re-validated against SSRF.
+        for ($hop = 0; $hop < 4; $hop++) {
+            self::assertSafeUrl($current);
+            $response = self::fetch($current);
+
+            if ($response['status'] >= 300 && $response['status'] < 400 && $response['location'] !== null) {
+                $current = self::resolveUrl($current, $response['location']);
+                continue;
+            }
+
+            if ($response['status'] >= 400 || $response['body'] === '') {
+                @unlink($target);
+
+                throw new ConversionException(sprintf('Unable to download %s (HTTP %d).', $current, $response['status']));
+            }
+
+            $body = $response['body'];
+            $fetched = true;
+            break;
         }
 
-        $context = stream_context_create([
-            'http' => ['timeout' => 60, 'follow_location' => 1],
-            'ssl' => ['verify_peer' => true],
-        ]);
-
-        $input = @fopen($url, 'rb', false, $context);
-        fclose($handle);
-
-        if ($input === false) {
+        if (!$fetched) {
             @unlink($target);
 
-            throw new ConversionException(sprintf('Unable to download %s.', $url));
+            throw new ConversionException('Too many redirects while downloading ' . $url . '.');
         }
 
-        $out = fopen($target, 'wb');
-        stream_copy_to_stream($input, $out);
-        fclose($input);
-        fclose($out);
+        if (file_put_contents($target, $body) === false) {
+            throw new ConversionException(sprintf('Cannot write temporary file for %s.', $url));
+        }
 
         $limit = (int) (getenv('DOCLING_MAX_BYTES') ?: 268435456);
         $size = @filesize($target);
@@ -198,6 +220,67 @@ final class NativePhpDriver implements DriverInterface
         }
 
         return $target;
+    }
+
+    /**
+     * @return array{body:string,status:int,location:?string}
+     */
+    private static function fetch(string $url): array
+    {
+        $context = stream_context_create([
+            'http' => [
+                'timeout' => 60,
+                'follow_location' => 0,
+                'ignore_errors' => true,
+                'method' => 'GET',
+            ],
+            'ssl' => ['verify_peer' => true],
+        ]);
+
+        $body = @file_get_contents($url, false, $context);
+        $status = 0;
+        $location = null;
+
+        foreach ($http_response_header ?? [] as $header) {
+            if (preg_match('#^HTTP/\S+\s+(\d{3})#', $header, $match) === 1) {
+                $status = (int) $match[1];
+            } elseif (stripos($header, 'Location:') === 0) {
+                $location = trim(substr($header, 9));
+            }
+        }
+
+        return ['body' => $body === false ? '' : $body, 'status' => $status, 'location' => $location];
+    }
+
+    private static function resolveUrl(string $base, string $location): string
+    {
+        if (preg_match('#^https?://#i', $location) === 1) {
+            return $location;
+        }
+
+        $parts = parse_url($base);
+
+        if (!is_array($parts)) {
+            return $location;
+        }
+
+        $scheme = (string) ($parts['scheme'] ?? 'https');
+        $host = (string) ($parts['host'] ?? '');
+
+        if (str_starts_with($location, '//')) {
+            return $scheme . ':' . $location;
+        }
+
+        if (str_starts_with($location, '/')) {
+            $port = isset($parts['port']) ? ':' . $parts['port'] : '';
+
+            return $scheme . '://' . $host . $port . $location;
+        }
+
+        $path = (string) ($parts['path'] ?? '/');
+        $directory = substr($path, 0, (int) strrpos($path, '/') + 1);
+
+        return $scheme . '://' . $host . $directory . $location;
     }
 
     /**

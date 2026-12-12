@@ -179,7 +179,7 @@ ConvertOptions::make()
     ->withWorkers(8)                               // page-level parallelism
     ->withParallel(ConvertOptions::PARALLEL_SWOOLE) // auto | swoole | pcntl | serial
     ->withDevice(ConvertOptions::DEVICE_AUTO)       // auto | cpu | cuda | mps (ML driver only)
-    ->withProgress(fn (array $event) => true)       // per-page events; return false to cancel
+    ->withProgress(fn (array $event) => true)       // per-reader/page events; false cancels
     ->withExtra(['password' => 'secret']);          // backend-specific passthrough
 ```
 
@@ -259,7 +259,7 @@ Untrusted input is bounded through environment variables (all optional):
 | `DOCLING_MAX_UNCOMPRESSED_BYTES` | 512 MiB | zip-bomb expansion cap |
 | `DOCLING_ALLOW_PRIVATE` | off | allow private/loopback URL downloads |
 
-URL inputs must be `http(s)` and resolve to a public address (SSRF guard). Repeated running headers/footers are stripped by default; disable with `extra['keep_furniture' => true]`.
+URL inputs must be `http(s)` and resolve to a public address; redirects are followed manually and **every hop is re-validated** (SSRF guard). EPUB XML is parsed with `LIBXML_NONET`. Repeated running headers/footers are stripped by default (disable with `extra['keep_furniture' => true]`); set `extra['ocr_images' => true]` to OCR embedded PDF images too.
 
 ## Limitations
 
@@ -273,7 +273,7 @@ URL inputs must be `http(s)` and resolve to a public address (SSRF guard). Repea
 
 ```bash
 php tests/smoke.php                                     # 9 formats, self-generated fixtures, offline
-php tests/features.php                                  # exports, chunking, provenance, edge cases, 264 checks
+php tests/features.php                                  # exports, chunking, provenance, edge cases, 266 checks
 php tests/all_formats.php                               # every format + structural parity vs python docling (needs .venv)
 php tests/gen_complex.php && php tests/bench_complex.php # hard fixtures + quality assertions
 php tests/compare.php                                    # head-to-head vs python docling

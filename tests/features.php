@@ -1090,6 +1090,17 @@ check(count($clamped->chunk($zeroMeasure)) >= 1, 'edge: minChars clamps to maxCh
 // ---------------------------------------------------------------------------
 section('Edge cases: options + mime');
 
+$readerStages = [];
+$readerProgress = ConvertOptions::make()->withOcr(false)->withProgress(
+    static function (array $event) use (&$readerStages): bool {
+        $readerStages[] = (string) ($event['stage'] ?? '');
+        return true;
+    }
+);
+Converter::make($readerProgress)->convert($htmlFile);
+check(in_array('reader', $readerStages, true), 'progress: reader start for non-pdf');
+check(in_array('reader_done', $readerStages, true), 'progress: reader done for non-pdf');
+
 $invalidLayout = false;
 
 try {

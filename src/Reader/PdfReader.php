@@ -565,10 +565,12 @@ final class PdfReader implements ReaderInterface
         $prefix = rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'image';
 
         try {
-            Process::run([Process::which('pdfimages'), '-png', $real, $prefix], null, $options->timeout);
+            Process::run([Process::which('pdfimages'), '-png', '-p', $real, $prefix], null, $options->timeout);
         } catch (ConversionException) {
             return;
         }
+
+        $ocrImages = (bool) ($options->extra['ocr_images'] ?? false) && $options->ocr;
 
         foreach (glob($prefix . '-*.*') ?: [] as $file) {
             if (@filesize($file) < 8192) {
@@ -576,7 +578,26 @@ final class PdfReader implements ReaderInterface
                 continue;
             }
 
-            $doc->addPicture($file);
+            $page = null;
+
+            // pdfimages -p names files prefix-<page>-<image>.<ext>
+            if (preg_match('/-(\d+)-(\d+)\.[A-Za-z0-9]+$/', $file, $match) === 1) {
+                $page = (int) $match[1];
+            }
+
+            $doc->addPicture($file, [], $page);
+
+            if ($ocrImages && $page !== null && Ocr::available()) {
+                try {
+                    $text = trim(Ocr::read($file, $options->extra, $options->timeout));
+
+                    if ($text !== '') {
+                        $doc->addText($text, TextItem::LABEL_PARAGRAPH, 0, $page);
+                    }
+                } catch (\Throwable) {
+                    // keep the picture even when OCR fails
+                }
+            }
         }
     }
 
