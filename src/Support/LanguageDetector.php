@@ -200,6 +200,15 @@ final class LanguageDetector
     }
 
     /**
+     * Whether a tesseract language code renders Latin script. Used to decide
+     * if OSD is worth running (a Latin-only install never needs it).
+     */
+    public static function isLatin(string $language): bool
+    {
+        return in_array($language, self::SCRIPT_LANGUAGES['LATIN'], true);
+    }
+
+    /**
      * Narrow the installed languages down to those that can render a script.
      *
      * @param list<string> $installed

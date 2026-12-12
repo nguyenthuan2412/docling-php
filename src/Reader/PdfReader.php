@@ -602,11 +602,31 @@ final class PdfReader implements ReaderInterface
     private function readWithOcr(string $real, DoclingDocument $doc, ConvertOptions $options): void
     {
         $limit = $options->maxPages > 0 ? $options->maxPages : 10;
+        $language = null;
 
         for ($page = 1; $page <= $limit; $page++) {
-            $text = $this->ocrPage($real, $page, $options);
+            $image = $this->rasterize($real, $page, $options);
 
-            if ($text === null || trim($text) === '') {
+            if ($image === null) {
+                break;
+            }
+
+            try {
+                // Detect once from the first page, then reuse for the document -
+                // same strategy as runOcr() so scanned PDFs stay fast.
+                $language ??= Ocr::languageForImage($image, $options->extra, $options->timeout);
+                $text = trim(Process::run(
+                    Ocr::command($image, $language, $options->extra),
+                    null,
+                    $options->timeout
+                ));
+            } catch (ConversionException) {
+                $text = '';
+            } finally {
+                @unlink($image);
+            }
+
+            if ($text === '') {
                 break;
             }
 
@@ -616,7 +636,7 @@ final class PdfReader implements ReaderInterface
         }
     }
 
-    private function ocrPage(string $real, int $pageNumber, ConvertOptions $options): ?string
+    private function rasterize(string $real, int $pageNumber, ConvertOptions $options): ?string
     {
         $prefix = (string) tempnam(sys_get_temp_dir(), 'docling-ocr-');
         @unlink($prefix);
@@ -639,19 +659,7 @@ final class PdfReader implements ReaderInterface
 
         $image = $prefix . '.png';
 
-        if (!is_file($image)) {
-            return null;
-        }
-
-        try {
-            $text = Process::run([Process::which('tesseract'), $image, 'stdout', '--psm', '3'], null, $options->timeout);
-        } catch (ConversionException) {
-            $text = null;
-        } finally {
-            @unlink($image);
-        }
-
-        return $text === null ? null : trim($text);
+        return is_file($image) ? $image : null;
     }
 
     private function ocrAvailable(): bool

@@ -111,11 +111,11 @@ A clean `php:8.3-cli` container (no poppler, no tesseract) converts **19 of 25 f
 
 OCR does not assume English. For each page it:
 
-1. reads the script with tesseract OSD,
-2. narrows the installed models to that script (Cyrillic → `rus`/`ukr`, Han → `chi_sim`/`chi_tra`/`jpn`, …) and adds `vie` + `eng` when present,
-3. OCRs the page once per candidate and keeps the highest **mean word confidence** from tesseract's TSV output.
+1. narrows the installed models to a script (Cyrillic → `rus`/`ukr`, Han → `chi_sim`/`chi_tra`/`jpn`, …) and adds `vie` + `eng` when present. OSD is only run when a non-Latin model is installed — a Latin-only install skips that process entirely,
+2. runs **one** tesseract pass with the candidates combined (`-l vie+eng`),
+3. reads the language off the resulting text with diacritic + stopword scoring (pure PHP), and reuses that choice for the rest of the document.
 
-Measured on a Vietnamese CV: `vie 85.5` beat `eng 75.6`, `ukr 42.5`, `rus 37.3` — while OSD's own guess ("Cyrillic", confidence 0.56) was wrong, which is why it is never trusted alone.
+Because the combined pass *is* the OCR result there is no second run: roughly **1 process instead of OSD + one probe per candidate + the final OCR** (2-4x faster). Detection is cached per file signature, so repeated conversions skip the probe. `Ocr::explain()` keeps the old per-language mean-confidence diagnostics for tuning.
 
 ```php
 ConvertOptions::make()->withExtra(['ocr_lang' => 'vie+eng']);   // explicit

@@ -7,16 +7,18 @@ namespace DoclingPhp\Support;
 /**
  * OCR (tesseract) resolution: binary, tessdata, language, and the actual run.
  *
- * The language is measured, not assumed. Candidate languages are narrowed by
- * script (tesseract OSD + Unicode blocks), then each candidate OCRs the page
- * once and the winner is the one with the highest mean word confidence from
- * tesseract's TSV output:
+ * The language is measured, not assumed - but cheaply. Candidate languages are
+ * narrowed by script (Unicode blocks via OSD when non-Latin models are
+ * installed), then a *single* combined pass (e.g. `-l vie+eng`) produces text,
+ * and the language is read off that text in pure PHP (LanguageDetector::guess:
+ * diacritics + stopwords). Because the combined pass IS the OCR result, no
+ * second OCR run is needed:
  *
- *   Vietnamese CV      vie 85.6  > eng 75.7 > ukr 42.8 > rus 37.7   -> vie
- *   Russian sample     rus 96.9  > vie 56.3 > eng 54.7              -> rus
+ *   before: 1 x OSD + 1 x candidate + 1 x candidate + ... + 1 x final
+ *   now:    (0|1) x OSD + 1 x combined
  *
- * OSD alone is not trusted: it reported "Script: Cyrillic" with confidence
- * 0.56 for that Vietnamese CV, which produced pure garbage.
+ * On a Latin-only install OSD is skipped entirely (one tesseract process).
+ * The old mean-word-confidence probe is kept only for Ocr::explain() diagnostics.
  *
  * Overrides, in order: extra['ocr_lang'], DOCLING_OCR_LANG, then detection.
  * Use '*' to force every installed language into one pass.
@@ -26,10 +28,16 @@ final class Ocr
     /** @var array<string,list<string>> */
     private static array $languages = [];
 
+    /** @var array<string,string> detection cache: image signature => language */
+    private static array $detected = [];
+
     /** Languages always considered when they are installed. */
     private const ALWAYS_CONSIDER = ['vie', 'eng'];
 
     private const MAX_CANDIDATES = 4;
+
+    /** Non-language entries that tesseract lists from --list-langs. */
+    private const NON_LANGUAGE = ['osd', 'equ', 'snum', 'configs', 'temp'];
 
     public static function available(): bool
     {
@@ -122,15 +130,43 @@ final class Ocr
     }
 
     /**
-     * OCR an image: detect the language, then run once with it.
+     * OCR an image. Explicit language wins; otherwise one combined pass yields
+     * both the text and (via LanguageDetector) the language - no second run.
      */
     public static function read(string $image, array $extra = [], int $timeout = 120): string
     {
-        return self::run($image, self::languageForImage($image, $extra, $timeout), $extra, $timeout);
+        $explicit = self::explicitLanguage($extra);
+
+        if ($explicit !== null) {
+            return self::run($image, $explicit, $extra, $timeout);
+        }
+
+        $installed = self::installed(self::tessdataDir($extra));
+
+        if ($installed === []) {
+            return self::run($image, 'eng', $extra, $timeout);
+        }
+
+        $candidates = self::candidates($image, $extra, $installed);
+
+        if (count($candidates) <= 1) {
+            return self::run($image, $candidates[0] ?? 'eng', $extra, $timeout);
+        }
+
+        // One tesseract process with every candidate at once; the language is
+        // read from the resulting text. This output IS the OCR result, so there
+        // is no need to re-run with the winning language.
+        $text = self::run($image, implode('+', $candidates), $extra, $timeout);
+        $language = LanguageDetector::guess($text, $candidates)
+            ?? self::defaultLanguage($candidates);
+
+        self::remember(self::cacheKey($image), $language);
+
+        return $text;
     }
 
     /**
-     * Which `-l` value wins for this image.
+     * Which `-l` value wins for this image (cached per file signature).
      */
     public static function languageForImage(string $image, array $extra = [], int $timeout = 120): string
     {
@@ -140,27 +176,29 @@ final class Ocr
             return $explicit;
         }
 
+        $key = self::cacheKey($image);
+
+        if (isset(self::$detected[$key])) {
+            return self::$detected[$key];
+        }
+
         $installed = self::installed(self::tessdataDir($extra));
 
         if ($installed === []) {
-            return 'eng';
+            return self::remember($key, 'eng');
         }
 
         $candidates = self::candidates($image, $extra, $installed);
 
-        if (count($candidates) === 1) {
-            return $candidates[0];
+        if (count($candidates) <= 1) {
+            return self::remember($key, $candidates[0] ?? 'eng');
         }
 
-        $scores = self::score($image, $candidates, $extra, $timeout);
+        $text = self::run($image, implode('+', $candidates), $extra, $timeout);
+        $language = LanguageDetector::guess($text, $candidates)
+            ?? self::defaultLanguage($candidates);
 
-        if ($scores === []) {
-            return $candidates[0];
-        }
-
-        arsort($scores);
-
-        return (string) array_key_first($scores);
+        return self::remember($key, $language);
     }
 
     /**
@@ -214,6 +252,66 @@ final class Ocr
     public static function reset(): void
     {
         self::$languages = [];
+        self::$detected = [];
+    }
+
+    /**
+     * Signature for the detection cache. Uses path + size + mtime so repeated
+     * conversions of the same file (common in a long-lived worker) skip the
+     * probe entirely without hashing the whole image.
+     */
+    private static function cacheKey(string $image): string
+    {
+        $stat = @stat($image);
+
+        return $stat === false
+            ? $image
+            : $image . '|' . $stat['size'] . '|' . $stat['mtime'];
+    }
+
+    private static function remember(string $key, string $language): string
+    {
+        // Bound the cache so a long-running process cannot grow without limit.
+        if (count(self::$detected) >= 512) {
+            self::$detected = [];
+        }
+
+        return self::$detected[$key] = $language;
+    }
+
+    /**
+     * Safe fallback when the text carries no marker/stopword signal: prefer
+     * English, which is the least surprising default for ambiguous Latin text.
+     *
+     * @param list<string> $candidates
+     */
+    private static function defaultLanguage(array $candidates): string
+    {
+        return in_array('eng', $candidates, true) ? 'eng' : ($candidates[0] ?? 'eng');
+    }
+
+    /**
+     * OSD is only worth a process when the installed set can actually change
+     * the answer, i.e. when a non-Latin language model is present. With a
+     * Latin-only install every page would resolve to LATIN anyway.
+     *
+     * @param list<string> $installed
+     */
+    private static function needsScriptDetection(array $installed): bool
+    {
+        foreach ($installed as $language) {
+            // Capitalised entries are script bundles (Latin, Cyrillic, HanS …),
+            // not language codes; NON_LANGUAGE entries are not languages either.
+            if ($language !== strtolower($language) || in_array($language, self::NON_LANGUAGE, true)) {
+                continue;
+            }
+
+            if (!LanguageDetector::isLatin($language)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function explicitLanguage(array $extra): ?string
@@ -244,7 +342,11 @@ final class Ocr
      */
     private static function candidates(string $image, array $extra, array $installed): array
     {
-        $script = self::osdScript($image, self::tessdataDir($extra));
+        // Skip the OSD process on Latin-only installations - it cannot change
+        // the result and costs a full tesseract run.
+        $script = self::needsScriptDetection($installed)
+            ? self::osdScript($image, self::tessdataDir($extra))
+            : 'LATIN';
         $candidates = [];
 
         foreach (LanguageDetector::candidates($script, $installed) as $language) {

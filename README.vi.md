@@ -111,11 +111,11 @@ Trên container `php:8.3-cli` trắng (không poppler, không tesseract): conver
 
 OCR **không mặc định tiếng Anh**. Với mỗi trang, thư viện:
 
-1. đọc script bằng OSD của tesseract,
-2. lọc các model đã cài theo script đó (Cyrillic → `rus`/`ukr`, Han → `chi_sim`/`chi_tra`/`jpn`, …) và thêm `vie` + `eng` nếu có,
-3. OCR thử từng ứng viên rồi giữ model có **mean word confidence** cao nhất (đọc từ TSV của tesseract).
+1. lọc các model đã cài theo script (Cyrillic → `rus`/`ukr`, Han → `chi_sim`/`chi_tra`/`jpn`, …) và thêm `vie` + `eng` nếu có. OSD chỉ được chạy khi có model ngoài Latin — cài đặt chỉ Latin sẽ **bỏ qua** bước OSD,
+2. chạy **một** lượt tesseract với các ứng viên gộp lại (`-l vie+eng`),
+3. đọc ngôn ngữ từ chính text vừa ra bằng dấu câu đặc trưng + stopword (thuần PHP), rồi dùng lại cho toàn tài liệu.
 
-Đo trên CV tiếng Việt: `vie 85.5` thắng `eng 75.6`, `ukr 42.5`, `rus 37.3` — trong khi OSD đoán sai ("Cyrillic", confidence 0.56), nên không bao giờ tin OSD một mình.
+Vì lượt gộp **chính là kết quả OCR**, không cần chạy lần hai: còn **1 tiến trình thay vì OSD + mỗi ứng viên một lượt + lượt OCR cuối** (nhanh hơn 2-4x). Kết quả dò được cache theo chữ ký file nên convert lại không phải dò. `Ocr::explain()` vẫn giữ chẩn đoán mean-confidence theo từng ngôn ngữ để tinh chỉnh.
 
 ```php
 ConvertOptions::make()->withExtra(['ocr_lang' => 'vie+eng']);   // chỉ định rõ
