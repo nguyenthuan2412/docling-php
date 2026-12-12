@@ -481,6 +481,40 @@ $toc = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
 check(($toc[0]['type'] ?? '') === 'table', 'layout: toc detected as table');
 check(count($toc[0]['grid'] ?? []) === 3, 'layout: toc keeps one row per entry');
 
+// PDF has no newline characters: visual lines must be reconstructed as \n
+// inside a paragraph, without introducing blank lines.
+$visual = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
+    new Line('first visual line', 50, 20, 400, 12, 10),
+    new Line('second visual line', 50, 38, 400, 12, 10),
+], 612.0);
+check(
+    str_contains($visual[0]['text'] ?? '', "first visual line\nsecond visual line"),
+    'layout: visual lines preserved as newlines'
+);
+
+$flat = (new LayoutAnalyzer(ConvertOptions::make()->withExtra(['preserve_line_breaks' => false])))->analyze([
+    new Line('first visual line', 50, 20, 400, 12, 10),
+    new Line('second visual line', 50, 38, 400, 12, 10),
+], 612.0);
+check(
+    str_contains($flat[0]['text'] ?? '', 'first visual line second visual line'),
+    'layout: preserve_line_breaks can be disabled'
+);
+
+$parenthesis = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
+    new Line(str_repeat('nội dung văn bản và ', 20) . 'Miền Trung', 50, 20, 520, 12, 10),
+    new Line('(MCAC) đã tập hợp, điều chỉnh sơ bộ.', 50, 200, 520, 12, 12),
+], 612.0);
+check(count($parenthesis) === 1, 'layout: parenthesis continuation merged');
+check(str_contains($parenthesis[0]['text'] ?? '', '(MCAC) đã tập hợp'), 'layout: parenthesis text joined');
+
+$uppercase = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
+    new Line(str_repeat('nội dung văn bản và ', 20) . 'thành phố Đà', 50, 20, 520, 12, 10),
+    new Line('Nẵng; điện thoại: 0236 3656799.', 50, 200, 520, 12, 12),
+], 612.0);
+check(count($uppercase) === 1, 'layout: uppercase continuation merged after unterminated line');
+check(($uppercase[0]['label'] ?? '') === TextItem::LABEL_PARAGRAPH, 'layout: uppercase continuation not heading');
+
 // A lowercase continuation line in a slightly larger font must not become a
 // heading; it is merged into the previous paragraph.
 $longBody = str_repeat('nội dung văn bản và ', 20) . 'của (các)';
