@@ -224,7 +224,7 @@ php vendor/bin/docling setup --yes
 
 Helper: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `toLatex()`, `pageCount()`, `pages()`, `tables()[n]->toRecords()`, `tables()[n]->toCsv()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `saveLatex()`, `chunks()`, `DoclingDocument::fromArray()`.
 
-JSON cũng có map `pages` (kích thước, ảnh tuỳ chọn), `groups` (cây section kèm `parent`), `furniture` (header/footer bị lọc), và `key_value_items` / `form_items` (qua `addKeyValue()` / `addFormItem()`) khi có. `fromArray()` đọc lại tất cả; mọi định dạng đều xuất và chunker đưa vào chunk.
+JSON cũng có map `pages` (kích thước, ảnh tuỳ chọn), `groups` (cây section kèm `parent`), `furniture` (header/footer bị lọc), và `key_value_items` / `form_items` (qua `addKeyValue()` / `addFormItem()`) khi có. `fromArray()` đọc lại tất cả; riêng `key_value_items` / `form_items` còn được render ở markdown, text, HTML, DocTags, LaTeX và đưa vào chunk.
 
 Mỗi text item có thể mang `prov` (`page_no`, `bbox` `{l,t,r,b,coord_origin}`, `charspan`) và `confidence` (điểm OCR trung bình) tuỳ chọn. Item từ đường PDF poppler có bounding box thật; reader khác chỉ có số trang.
 
@@ -273,7 +273,7 @@ URL phải là `http(s)` và phân giải ra địa chỉ công khai (chống SS
 
 ```bash
 php tests/smoke.php                                     # 9 định dạng, tự sinh fixture, không cần mạng
-php tests/features.php                                  # export, chunking, provenance, pages/groups, hardening (186 check)
+php tests/features.php                                  # export, chunking, provenance, pages/groups, hardening (226 check)
 php tests/gen_complex.php && php tests/bench_complex.php # fixture khó + assertion chất lượng
 php tests/compare.php                                    # so sánh trực tiếp với python docling
 docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm docling-php-cleanroom

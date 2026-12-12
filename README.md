@@ -224,7 +224,7 @@ php vendor/bin/docling setup --yes
 
 Helpers: `markdown()`, `plainText()`, `toHtml()`, `toDocTags()`, `toLatex()`, `pageCount()`, `pages()`, `tables()[n]->toRecords()`, `tables()[n]->toCsv()`, `saveJson()` (streaming), `saveMarkdown()`, `saveHtml()`, `saveDocTags()`, `saveLatex()`, `chunks()`, `DoclingDocument::fromArray()`.
 
-The JSON also carries a `pages` map (size, optional image), `groups` (section tree with `parent` links), `furniture` (stripped running headers/footers), and `key_value_items` / `form_items` (via `addKeyValue()` / `addFormItem()`) when present. All are read back by `fromArray()`, exported in every format, and included in chunks.
+The JSON also carries a `pages` map (size, optional image), `groups` (section tree with `parent` links), `furniture` (stripped running headers/footers), and `key_value_items` / `form_items` (via `addKeyValue()` / `addFormItem()`) when present. They are read back by `fromArray()`; `key_value_items` / `form_items` are also rendered in markdown, text, HTML, DocTags and LaTeX and included in chunks.
 
 Each text item may carry `prov` (`page_no`, `bbox` `{l,t,r,b,coord_origin}`, `charspan`) and an optional `confidence` (OCR mean). Items produced by the poppler PDF path get a real bounding box; other readers emit page numbers only.
 
@@ -273,7 +273,7 @@ URL inputs must be `http(s)` and resolve to a public address (SSRF guard). Repea
 
 ```bash
 php tests/smoke.php                                     # 9 formats, self-generated fixtures, offline
-php tests/features.php                                  # exports, chunking, provenance, pages/groups, hardening, 186 checks
+php tests/features.php                                  # exports, chunking, provenance, pages/groups, hardening, 226 checks
 php tests/gen_complex.php && php tests/bench_complex.php # hard fixtures + quality assertions
 php tests/compare.php                                    # head-to-head vs python docling
 docker build -f docker/Dockerfile -t docling-php-cleanroom . && docker run --rm docling-php-cleanroom
