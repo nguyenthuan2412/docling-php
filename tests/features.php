@@ -488,8 +488,8 @@ $visual = (new LayoutAnalyzer(ConvertOptions::make()))->analyze([
     new Line('second visual line', 50, 38, 400, 12, 10),
 ], 612.0);
 check(
-    str_contains($visual[0]['text'] ?? '', "first visual line\nsecond visual line"),
-    'layout: visual lines preserved as newlines'
+    str_contains($visual[0]['text'] ?? '', "first visual line  \nsecond visual line"),
+    'layout: visual lines preserved as hard breaks'
 );
 
 $flat = (new LayoutAnalyzer(ConvertOptions::make()->withExtra(['preserve_line_breaks' => false])))->analyze([

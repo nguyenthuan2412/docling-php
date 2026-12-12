@@ -641,7 +641,7 @@ final class LayoutAnalyzer
                     && preg_match('/[.!?…:;]$/u', $previousText) !== 1
                 ) {
                     $out[$last]['text'] = $previousText
-                        . ($this->preserveLineBreaks ? "\n" : ' ')
+                        . ($this->preserveLineBreaks ? "  \n" : ' ')
                         . $text;
 
                     if (isset($previous['bbox'], $block['bbox'])) {
@@ -764,17 +764,25 @@ final class LayoutAnalyzer
             if (str_ends_with($text, '-') || str_ends_with($text, "\u{AD}")) {
                 $text = rtrim($text, "-\u{AD}") . $lineText;
             } else {
-                $text .= ($this->preserveLineBreaks ? "\n" : ' ') . $lineText;
+                // Markdown treats a single newline as a space. Two trailing
+                // spaces force a hard line break (rendered as <br>).
+                $text .= ($this->preserveLineBreaks ? "  \n" : ' ') . $lineText;
             }
         }
 
-        $text = (string) preg_replace('/[ \t]+/u', ' ', $text);
+        if ($this->preserveLineBreaks) {
+            $lines = array_map(
+                static fn (string $line): string => trim((string) preg_replace('/[ \t]+/u', ' ', $line)),
+                explode("\n", $text)
+            );
 
-        if (!$this->preserveLineBreaks) {
-            $text = (string) preg_replace('/\s+/u', ' ', $text);
+            return implode("  \n", array_values(array_filter(
+                $lines,
+                static fn (string $line): bool => $line !== ''
+            )));
         }
 
-        return trim($text);
+        return (string) preg_replace('/\s+/u', ' ', $text);
     }
 
     private function headingLevel(Line $line, float $bodySize): int
